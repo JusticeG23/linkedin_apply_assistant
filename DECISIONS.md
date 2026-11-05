@@ -445,6 +445,25 @@ and reviewable.
 **Revisit when:** Volume makes the manual loop slow (switch to direct LLM API), or
 a wrong answer is filled.
 
+## D-021: Guesses allowed pre-submit; closest-option matching in code
+
+**Timestamp:** 2026-11-05T10:00:00Z (approx.)
+
+**Owner:** Decision Owner (user).
+
+**Context:** Nothing is submitted yet; strict exact-answers-only slowed testing.
+
+**Decision:** While testing (no submission), best-effort guesses are allowed for
+unfilled fields, marked `guess: review` in the bank. When a dropdown answer does
+not exactly match an option, code picks the closest real option with fuzzy matching
+(rapidfuzz/difflib, minimum score about 60) and reports `ok~`. No LLM API call in
+code. Questions that remain unresolved are filled by the agent into the bank.
+Supersedes D-020's "never guess". Revisit before any real submission.
+
+**Rationale:** Speed; fuzzy matching is free and deterministic.
+
+**Revisit when:** The owner submits real applications, or a guess is wrong.
+
 ## Legacy LinkedIn decisions
 
 These apply only to the retired LinkedIn flow; they are not Greenhouse POC

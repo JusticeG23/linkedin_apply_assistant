@@ -267,9 +267,6 @@ def evaluate_greenhouse_fit(
             continue
         reasons.append(f"unsupported_active_criteria:{field}")
         failed = True
-    for field in adapted.unsupported:
-        if field not in directly_handled_legacy:
-            notes.append(f"ignored_non_blocking_criteria:{field}")
 
     content = _content_text(job.payload)
     active_content_fields = [

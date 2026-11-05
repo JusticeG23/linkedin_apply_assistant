@@ -331,7 +331,7 @@ def _open(args: argparse.Namespace) -> int:
                 print(f"{shown}: {status}")
             # Live scan after fills: anything not handled above (API omits some DOM questions).
             handled = {"first_name", "last_name", "email", "phone", "candidate-location", "resume"}
-            handled |= {item.control for item in planned}
+            handled |= {item.control for item in planned} | {q.control for q, _ in unknown}
             page_unknown = []
             for item in scan_form(page, sorted(handled), with_options=True):
                 question = page_question(item)

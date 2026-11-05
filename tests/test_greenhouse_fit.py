@@ -360,12 +360,8 @@ def test_easy_apply_and_score_only_criteria_are_explicitly_non_blocking():
     )
 
     assert result.passed
-    assert result.status == "pass_with_notes"
-    assert set(result.notes) == {
-        "ignored_non_blocking_criteria:require_easy_apply",
-        "ignored_non_blocking_criteria:allowed_role_terms",
-        "ignored_non_blocking_criteria:preferred_company_terms",
-    }
+    assert result.status == "pass"
+    assert result.notes == ()
     assert "systems builder" not in repr(result)
 
 

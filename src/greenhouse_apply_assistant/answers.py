@@ -1,14 +1,21 @@
 """Answer bank: load config/answers.md and match it to custom application questions.
 
-Keys are normalized labels. Select/multi answers must equal a live API option
-label (case-insensitive); text answers are used as written. Never guesses.
+Keys are normalized labels. Select/multi answers match a live option label (case-insensitive) or, failing
+that, the closest option (rapidfuzz, score >= 60; reported as ``ok~``). Text
+answers are used as written.
 """
 
+import difflib
 import re
 import string
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+try:
+    from rapidfuzz import fuzz, process
+except ImportError:  # difflib fallback below
+    fuzz = process = None
 
 
 HEADER = "| key | answer | source |\n|---|---|---|\n"
@@ -24,6 +31,7 @@ _KINDS = {
 }
 _SEPARATOR = " ; "
 _UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
+_MIN_SCORE = 60
 
 
 @dataclass(frozen=True)
@@ -44,11 +52,25 @@ class Planned:
     key: str
     kind: str
     values: Tuple[str, ...]
+    approx: bool = False  # True when a value is the closest option, not an exact match
 
 
 def normalize_key(label: str) -> str:
     """Lowercase, collapse whitespace, strip trailing punctuation (e.g. `*`, `:`, `?`)."""
     return " ".join(str(label).split()).lower().rstrip(string.punctuation + " ")
+
+
+def closest_option(answer: str, options: Sequence[str]) -> Optional[str]:
+    """Option label closest to ``answer`` (score >= _MIN_SCORE), else None."""
+    if not options:
+        return None
+    if process is not None:
+        hit = process.extractOne(answer, list(options), scorer=fuzz.WRatio)
+        label, score = (hit[0], hit[1]) if hit else (None, 0)
+    else:
+        label = max(options, key=lambda o: difflib.SequenceMatcher(None, answer.lower(), o.lower()).ratio())
+        score = 100 * difflib.SequenceMatcher(None, answer.lower(), label.lower()).ratio()
+    return label if label is not None and score >= _MIN_SCORE else None
 
 
 def load_bank(path: Path) -> Dict[str, str]:
@@ -116,7 +138,8 @@ def _question(item: Any) -> "Question | None":
 
 def page_question(item: Mapping[str, Any]) -> Question:
     """Turn one live-form scan item (see fill.scan_form) into a Question."""
-    kind = {"text": "text", "textarea": "textarea", "combobox": "select"}.get(item["type"], "")
+    kinds = {"text": "text", "textarea": "textarea", "combobox": "select", "checkbox": "multi"}
+    kind = kinds.get(item["type"], "")
     label = " ".join(str(item.get("label") or "").split())
     return Question(
         control=str(item["id"]),
@@ -144,14 +167,21 @@ def plan_answers(
         if not answer:
             unknown.append((question, "no answer"))
             continue
+        approx = False
         if question.kind in ("select", "multi"):
+            # Options may be a partial (virtualized) list, so a non-exact value is
+            # resolved to the closest visible option at fill time, not here.
             by_fold = {option.strip().casefold(): option for option in question.options}
-            values = [by_fold.get(part.strip().casefold()) for part in answer.split(_SEPARATOR)]
-            if None in values or (question.kind == "select" and len(values) != 1):
+            values: List[str] = []
+            for part in answer.split(_SEPARATOR):
+                label = by_fold.get(part.strip().casefold())
+                approx = approx or label is None
+                values.append(label or part.strip())
+            if question.kind == "select" and len(values) != 1:
                 unknown.append((question, "answer not in options"))
                 continue
-            chosen: Tuple[str, ...] = tuple(v for v in values if v is not None)
+            chosen: Tuple[str, ...] = tuple(values)
         else:
             chosen = (answer,)
-        answered.append(Planned(question.control, question.key, question.kind, chosen))
+        answered.append(Planned(question.control, question.key, question.kind, chosen, approx))
     return answered, unknown

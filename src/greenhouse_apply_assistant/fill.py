@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
-from .answers import Planned
+from .answers import Planned, closest_option
 
 
 _CONFIRM_SECONDS = 3.0
@@ -34,8 +34,15 @@ _RESUME_CONTROL = "resume"
 
 def _single(page: Any, control_id: str) -> Optional[Any]:
     """Return the locator only when exactly one control has this ID."""
+    if not re.fullmatch(r"[\w-]+", control_id):
+        return None  # e.g. checkbox group names ending in []; see _boxes
     locator = page.locator(f"#{control_id}")
     return locator if locator.count() == 1 else None
+
+
+def _boxes(page: Any, control: str) -> Any:
+    """Checkbox group named ``control`` (Greenhouse names end in ``[]``; IDs are suffixed)."""
+    return page.locator(f'input[type=checkbox][name="{control}"]')
 
 
 def fill_profile(page: Any, profile: Mapping[str, Any]) -> Dict[str, str]:
@@ -210,7 +217,7 @@ def fill_answers(page: Any, planned: Sequence[Planned]) -> Dict[str, str]:
     todo = []
     for item in planned:
         locator = _single(page, item.control)
-        if locator is None:
+        if locator is None and _boxes(page, item.control).count() == 0:
             statuses[item.key] = "missing"
         elif _has_content(page, item, locator):
             statuses[item.key] = "skipped"
@@ -226,7 +233,7 @@ def fill_answers(page: Any, planned: Sequence[Planned]) -> Dict[str, str]:
             _write(page, item)
     for item in todo:
         ok = _matches(item, _read(page, item))
-        statuses[item.key] = "ok" if ok else "mismatch"
+        statuses[item.key] = ("ok~" if item.approx else "ok") if ok else "mismatch"
     return statuses
 
 
@@ -317,27 +324,80 @@ def _combobox_options(page: Any, control_id: str) -> list:
 
 def _has_content(page: Any, item: Planned, locator: Any) -> bool:
     if item.kind in ("select", "multi"):
-        return bool(_shown(page, item.control))
+        return bool(_read(page, item))
     return locator.input_value() != ""
 
 
 def _write(page: Any, item: Planned) -> None:
     locator = _single(page, item.control)
-    if locator is None:
-        return
     if item.kind in ("text", "textarea"):
         locator.fill(item.values[0])
         return
+    if _boxes(page, item.control).count():
+        _write_checkboxes(page, item)
+        return
+    if locator is None:
+        return
     for value in item.values:
-        locator.click()
-        for option in page.locator('[class*="select__option"]').all():
-            if option.text_content().strip() == value:
-                option.click()
-                break
+        _choose(page, locator, value)
+
+
+def _choose(page: Any, locator: Any, value: str) -> None:
+    """Open the combobox and pick ``value``; typed search when it is not shown.
+
+    An exact visible option wins. Otherwise type the answer (then its first two
+    words), wait for results, and click the closest visible option (fuzzy, >= 60).
+    """
+    locator.click()
+    if _pick(page, value):
+        return
+    options = page.locator('[class*="select__option"]')
+    for typed in (value, " ".join(value.split()[:2])):
+        locator.fill(typed)
+        try:
+            options.first.wait_for(state="visible", timeout=3000)
+        except Exception:
+            continue
+        texts = [" ".join(t.split()) for t in options.all_text_contents() if t.strip()]
+        label = closest_option(value, texts)
+        if label is not None and _pick(page, label):
+            return
+
+
+def _pick(page: Any, value: str) -> bool:
+    """Click the open menu option whose text equals ``value``; False when absent."""
+    option = page.locator('[class*="select__option"]').filter(
+        has_text=re.compile(f"^{re.escape(value)}$")
+    )
+    if option.count() == 0:
+        return False
+    option.first.click()
+    return True
+
+
+def _write_checkboxes(page: Any, item: Planned) -> None:
+    """Make the checked set equal the answer labels: click only boxes that differ."""
+    boxes = _boxes(page, item.control)
+    for index in range(boxes.count()):
+        box = boxes.nth(index)
+        wanted = box.evaluate(_BOX_JS)["label"] in item.values
+        if box.is_checked() != wanted:
+            box.evaluate("e => e.click()")
+
+
+_BOX_JS = """(e) => {
+  const lab = e.labels && e.labels[0];
+  const text = lab ? lab.textContent : (e.closest('label') || {}).textContent || '';
+  return {label: text.replace(/\\s+/g, ' ').trim(), checked: e.checked};
+}"""
 
 
 def _read(page: Any, item: Planned) -> Tuple[str, ...]:
     if item.kind in ("select", "multi"):
+        boxes = _boxes(page, item.control)
+        if boxes.count():
+            infos = [boxes.nth(i).evaluate(_BOX_JS) for i in range(boxes.count())]
+            return tuple(sorted(info["label"] for info in infos if info["checked"]))
         return tuple(sorted(_shown(page, item.control)))
     locator = _single(page, item.control)
     return (locator.input_value(),) if locator is not None else ()
@@ -345,6 +405,9 @@ def _read(page: Any, item: Planned) -> Tuple[str, ...]:
 
 def _matches(item: Planned, observed: Tuple[str, ...]) -> bool:
     if item.kind in ("select", "multi"):
+        if item.approx and item.kind == "select":
+            # Displayed label must fuzzy-match the answer; the exact label is unknown up front.
+            return len(observed) == 1 and closest_option(item.values[0], observed) is not None
         return observed == tuple(sorted(item.values))
     return observed == item.values
 
