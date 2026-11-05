@@ -1,13 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Optional
-
-try:
-    import yaml
-except ModuleNotFoundError:  # Allows smoke tests before project dependencies are installed.
-    yaml = None
 
 try:
     from rapidfuzz import fuzz
@@ -29,19 +23,6 @@ class ContextRuleMatch:
         if self.label:
             return self.label
         return f"context rule: {self.rule} via {self.anchor!r}/{self.phrase!r}"
-
-
-def load_context_rules(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        return {}
-    with path.open("r", encoding="utf-8") as fh:
-        content = fh.read()
-    if yaml is None:
-        return {}
-    data = yaml.safe_load(content)
-    if not isinstance(data, dict):
-        raise ValueError(f"Context rules file must contain a mapping: {path}")
-    return data
 
 
 def evaluate_context_rules(

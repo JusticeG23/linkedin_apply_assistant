@@ -11,6 +11,9 @@ from urllib.request import Request, urlopen
 _JOB_URL = re.compile(
     r"https://(?:boards|job-boards)\.greenhouse\.io/([A-Za-z0-9_-]+)/jobs/([0-9]+)/?"
 )
+_MY_JOB_URL = re.compile(
+    r"https://my\.greenhouse\.io/jobs/([A-Za-z0-9_-]+)/([0-9]+)/?"
+)
 _API_BASE = "https://boards-api.greenhouse.io/v1/boards"
 
 
@@ -30,6 +33,10 @@ class InvalidResponseError(GreenhouseError):
     """API response did not match expected job/questions contract."""
 
 
+class InvalidBoardTokenError(GreenhouseError, ValueError):
+    """Board token is not safe to use in a board-list endpoint."""
+
+
 @dataclass(frozen=True)
 class JobUrl:
     board_token: str
@@ -46,10 +53,23 @@ class GreenhouseJob:
     payload: Dict[str, Any]
 
 
+@dataclass(frozen=True)
+class GreenhouseBoardJobs:
+    """Validated complete response from the public board jobs endpoint."""
+
+    jobs: Tuple[Dict[str, Any], ...]
+    total: int
+
+
 def parse_job_url(value: str) -> JobUrl:
     """Parse only exact hosted-board job URLs; reject all alternate forms."""
     if not isinstance(value, str):
         raise InvalidJobUrlError("job URL must be a string")
+
+    my_match = _MY_JOB_URL.fullmatch(value)
+    if my_match is not None:
+        board, job_id_text = my_match.groups()
+        value = f"https://job-boards.greenhouse.io/{board}/jobs/{job_id_text}"
 
     match = _JOB_URL.fullmatch(value)
     if match is None:
@@ -64,6 +84,44 @@ def parse_job_url(value: str) -> JobUrl:
         raise InvalidJobUrlError("job ID must be a positive numeric ID")
 
     return JobUrl(board_token=board_token, job_id=job_id, original_url=value)
+
+
+def fetch_greenhouse_board_jobs(
+    board_token: str, timeout: float = 10.0
+) -> GreenhouseBoardJobs:
+    """Fetch complete public board listing with posting content using GET only."""
+    if not isinstance(board_token, str) or re.fullmatch(
+        r"[A-Za-z0-9_-]+", board_token
+    ) is None:
+        raise InvalidBoardTokenError("board token is invalid")
+
+    api_url = f"{_API_BASE}/{board_token}/jobs?content=true"
+    request = Request(api_url, headers={"Accept": "application/json"}, method="GET")
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            response_body = response.read()
+    except (HTTPError, URLError, OSError, TimeoutError) as exc:
+        raise FetchError("Greenhouse board listing fetch failed") from exc
+
+    try:
+        payload = json.loads(response_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise InvalidResponseError("board listing is not valid UTF-8 JSON") from exc
+
+    if not isinstance(payload, dict):
+        raise InvalidResponseError("board listing must be a JSON object")
+    jobs = payload.get("jobs")
+    meta = payload.get("meta")
+    if not isinstance(jobs, list) or not isinstance(meta, dict):
+        raise InvalidResponseError("board listing must include jobs and meta")
+    total = meta.get("total")
+    if isinstance(total, bool) or not isinstance(total, int) or total < 0:
+        raise InvalidResponseError("board listing total is invalid")
+    if len(jobs) != total:
+        raise InvalidResponseError("board listing count is incomplete")
+    if any(not isinstance(job, dict) for job in jobs):
+        raise InvalidResponseError("board listing contains an invalid job")
+    return GreenhouseBoardJobs(jobs=tuple(jobs), total=total)
 
 
 def fetch_greenhouse_job(job_url: str, timeout: float = 10.0) -> GreenhouseJob:

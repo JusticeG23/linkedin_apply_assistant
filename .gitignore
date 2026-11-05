@@ -4,5 +4,7 @@
 __pycache__/
 *.pyc
 data/
+.lavish/
 config/applicant.yaml
 config/short_answers.yaml
+config/answers.md

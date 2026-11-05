@@ -13,6 +13,7 @@ from greenhouse_apply_assistant import (
     fetch_greenhouse_job,
     parse_job_url,
 )
+from greenhouse_apply_assistant.client import fetch_greenhouse_board_jobs
 
 
 class MockResponse:
@@ -129,3 +130,43 @@ def test_wraps_transport_errors():
     ):
         with pytest.raises(FetchError, match="offline"):
             fetch_greenhouse_job("https://boards.greenhouse.io/acme/jobs/123")
+
+
+def test_board_listing_uses_exact_public_get_endpoint_and_validates_total():
+    payload = {
+        "jobs": [{"id": 123, "title": "Synthetic", "absolute_url": "https://boards.greenhouse.io/acme/jobs/123"}],
+        "meta": {"total": 1},
+    }
+
+    def fake_urlopen(request, timeout):
+        assert isinstance(request, Request)
+        assert request.full_url == (
+            "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true"
+        )
+        assert request.get_method() == "GET"
+        assert timeout == 10.0
+        return MockResponse(json.dumps(payload).encode())
+
+    with patch("greenhouse_apply_assistant.client.urlopen", side_effect=fake_urlopen):
+        result = fetch_greenhouse_board_jobs("acme")
+    assert result.total == 1
+    assert result.jobs[0]["id"] == 123
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not-json",
+        json.dumps([]).encode(),
+        json.dumps({"jobs": [], "meta": {}}).encode(),
+        json.dumps({"jobs": [], "meta": {"total": True}}).encode(),
+        json.dumps({"jobs": [], "meta": {"total": 1}}).encode(),
+        json.dumps({"jobs": [None], "meta": {"total": 1}}).encode(),
+    ],
+)
+def test_board_listing_rejects_malformed_or_incomplete_responses(body):
+    with patch(
+        "greenhouse_apply_assistant.client.urlopen", return_value=MockResponse(body)
+    ):
+        with pytest.raises(InvalidResponseError):
+            fetch_greenhouse_board_jobs("acme")

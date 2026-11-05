@@ -1,4 +1,4 @@
-"""Read-only Greenhouse job-board inspection utilities."""
+"""Greenhouse-only application-preparation assistant: inspect, discover, open."""
 
 from .client import (
     FetchError,
@@ -10,7 +10,6 @@ from .client import (
     fetch_greenhouse_job,
     parse_job_url,
 )
-from .plan import build_application_plan, generate_application_plan
 
 __all__ = [
     "FetchError",
@@ -21,6 +20,4 @@ __all__ = [
     "JobUrl",
     "fetch_greenhouse_job",
     "parse_job_url",
-    "build_application_plan",
-    "generate_application_plan",
 ]

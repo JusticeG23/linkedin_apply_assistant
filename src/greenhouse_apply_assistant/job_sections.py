@@ -68,7 +68,7 @@ _NESTED_HEADER_RE = re.compile(
 
 
 def split_job_sections(text: str) -> list[JobSection]:
-    """Split noisy LinkedIn job text into broad semantic sections."""
+    """Split noisy job-posting text into broad semantic sections."""
     normalized = _normalize_text(text)
     if not normalized:
         return []
@@ -100,10 +100,6 @@ def split_job_sections(text: str) -> list[JobSection]:
 
 def section_text(sections: list[JobSection], kinds: set[str]) -> str:
     return " ".join(section.text for section in sections if section.kind in kinds)
-
-
-def section_headers(sections: list[JobSection], kinds: set[str]) -> list[str]:
-    return [section.header for section in sections if section.kind in kinds and section.header]
 
 
 def _normalize_text(text: str) -> str:

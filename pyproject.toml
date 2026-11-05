@@ -1,11 +1,10 @@
 [project]
 name = "linkedin-apply-assistant"
 version = "0.1.0"
-description = "Semi-automated LinkedIn Easy Apply discovery, filtering, and queueing."
+description = "Greenhouse-only application-preparation assistant: inspect, discover, and prepare applications."
 requires-python = ">=3.9"
 dependencies = [
   "playwright>=1.46.0",
-  "pydantic>=2.7.0",
   "pyyaml>=6.0.1",
   "rapidfuzz>=3.9.0",
 ]
@@ -16,9 +15,10 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["greenhouse_apply_assistant*"]
 
 [project.scripts]
-jobbot = "linkedin_apply_assistant.cli:main"
+greenhouse-assistant = "greenhouse_apply_assistant.cli:main"
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

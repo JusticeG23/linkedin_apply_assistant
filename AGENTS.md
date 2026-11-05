@@ -1,26 +1,31 @@
-# Shared Agent Context
+# Project Agent Context
 
-## Project
+## Project purpose
 
-Build Greenhouse-only, one-URL application-preparation POC. User reviews and
-submits. Current code has read-only inspection, plan generation, and partial
-fill/read-back helpers in `src/greenhouse_apply_assistant/`. Full suite: 125
-tests pass. Twitch form attempt remains blocked before final review.
+Lean Greenhouse tool: `greenhouse-assistant` has three commands. `discover`
+lists same-board jobs that pass local fit criteria. `inspect` shows one job's
+questions. `open` opens the apply page headed and prefills known profile
+fields. Decision Owner reviews and submits. Project is a far-from-prod POC:
+prefer simple and lean over robust.
 
-## Hard constraints
+## Project constraints
 
-- Never submit or call Greenhouse application `POST` endpoint.
-- Keep applicant profile local; never send profile to LLM. Markdown resume is
-  evidence only; explicitly selected PDF is upload only.
-- Use approved per-value answers only. Unknown facts are never guessed.
-- Unsupported required or required manual/sensitive fields block automation;
-  stop before submit and leave browser for human review.
-- Greenhouse-only. Stop LinkedIn development; retain legacy code until POC passes.
-  Save rollback copy before later cleanup.
+- Never click submit or call the Greenhouse application `POST` endpoint.
+- Greenhouse-only. Hosted-board URLs; `my.greenhouse.io/jobs/{board}/{id}` is
+  normalized to `job-boards.greenhouse.io`.
+- Unknown facts are never guessed; leave them blank for the human.
+- PII: sharing normal profile facts with an LLM is fine (name, email, city,
+  employer, etc.). Never send street address, SSN/government IDs, payment card
+  or bank details, passwords, or similar. Keep `config/applicant.yaml` out of Git.
+- Tests are low priority: do not add new tests unless asked.
+- Storage: no database. Use markdown tables or CSV when something must be saved.
+- Keep it clean: delete what is not needed; avoid new abstractions and root clutter.
+  Root holds README, AGENTS, PLAN, TASKS, DECISIONS only.
 
-## Canonical project state
+## Project records
 
-Planner owns `PLAN.md`, `TASKS.md`, and `DECISIONS.md`. Read these before work;
-use `artifacts/greenhouse-contract-proposal.md` as approved starting contract.
-Do not infer beyond that contract. Load other files/artifacts only when relevant.
-Prefer scoped worker briefs with file references over repeating project context.
+- Canonical state: `PLAN.md`, `TASKS.md`, `DECISIONS.md`. Reusable seed boards:
+  `config/seeds.md`.
+- Each project decision names `Owner: Decision Owner` explicitly.
+- Rollback copy of the pre-pivot tree (outside repo, private):
+  `~/Documents/projects/linkedin_apply_assistant_rollback-20261105.tar.gz`.
