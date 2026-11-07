@@ -7,8 +7,10 @@ whitelist and a resume in a headed browser, then leaves submission to the human.
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
+from datetime import datetime
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence, Tuple
@@ -29,6 +31,9 @@ CHROME_FIX = "install Google Chrome from https://www.google.com/chrome"
 # Answer bank (user data, git-ignored) and generated list of unbanked questions.
 ANSWERS_PATH = PROJECT_ROOT / "config" / "answers.md"
 UNKNOWNS_PATH = PROJECT_ROOT / "data" / "unknowns.md"
+# Local log of prefilled jobs; the owner edits status to "submitted" by hand.
+APPLICATIONS_PATH = PROJECT_ROOT / "data" / "applications.md"
+_APPLICATIONS_HEAD = "| date | company | title | url | resume | required-empty | status |"
 _KEY_WIDTH = 60
 # Profile keys the preflight reports on (values are never printed).
 _PROFILE_KEYS = ("first_name", "last_name", "email", "phone", "city")
@@ -161,6 +166,27 @@ def _write_unknowns(unknown: Sequence[Tuple[Question, str]]) -> None:
 
 def _cell(value: str) -> str:
     return " ".join(value.split()).replace("|", "\\|")
+
+
+def _record_application(
+    company: str, title: str, url: str, resume: str, required_empty: int
+) -> None:
+    """Append or refresh the job's row; an existing url keeps its status cell."""
+    date = datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M")
+    fresh = [date, _cell(company), _cell(title), url, _cell(resume), str(required_empty)]
+    if APPLICATIONS_PATH.is_file():
+        lines = APPLICATIONS_PATH.read_text(encoding="utf-8").splitlines()
+    else:
+        lines = [_APPLICATIONS_HEAD, "|" + "---|" * 7]
+    for index, line in enumerate(lines):
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip())][1:-1]
+        if len(cells) == 7 and cells[3] == url:
+            lines[index] = "| " + " | ".join([fresh[0], *cells[1:4], fresh[4], fresh[5], cells[6]]) + " |"
+            break
+    else:
+        lines.append("| " + " | ".join([*fresh, "prefilled"]) + " |")
+    APPLICATIONS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    APPLICATIONS_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def _table(jobs: Sequence[Any], fits: Optional[Sequence[str]] = None) -> str:
@@ -359,6 +385,14 @@ def _open(args: argparse.Namespace) -> int:
             print(f"required-empty: {len(required_empty)}")
             for item in required_empty[:20]:
                 print(item["label"] or f"(no label: {item['id']})")
+            _record_application(
+                str(job.payload.get("company_name") or ""),
+                str(job.payload.get("title") or ""),
+                f"https://job-boards.greenhouse.io/{job_url.board_token}/jobs/{job_url.job_id}",
+                f"{resume_pdf.parent.name}/{resume_pdf.name}",
+                len(required_empty),
+            )
+            print(f"recorded: {APPLICATIONS_PATH}")
             if args.headless:
                 return 0
             input(

@@ -1,6 +1,6 @@
 # Decisions and Product Constraints
 
-Last updated: 2026-11-05
+Last updated: 2026-11-07
 
 ## D-001: Keep application submission human-controlled
 
@@ -447,7 +447,7 @@ a wrong answer is filled.
 
 ## D-021: Guesses allowed pre-submit; closest-option matching in code
 
-**Timestamp:** 2026-11-05T10:00:00Z (approx.)
+**Timestamp:** approx. 2026-11-05 (exact time not recorded)
 
 **Owner:** Decision Owner (user).
 
@@ -463,6 +463,25 @@ Supersedes D-020's "never guess". Revisit before any real submission.
 **Rationale:** Speed; fuzzy matching is free and deterministic.
 
 **Revisit when:** The owner submits real applications, or a guess is wrong.
+
+## D-022: Record prefilled jobs in a local markdown table
+
+**Timestamp:** 2026-11-07T22:03:21Z
+
+**Owner:** Decision Owner (user).
+
+**Context:** Owner wants a durable list of jobs worked on, including at least the
+job link. Decision D-019 rules out a database.
+
+**Decision:** `open` appends one row per job to ignored `data/applications.md`
+(`date | company | title | url | resume | required-empty | status`). Status starts
+as `prefilled`; the owner changes it to `submitted` by hand. Repeat runs on the same
+URL update that row in place. The file stays out of Git.
+
+**Rationale:** Simple, reviewable, no new dependencies.
+
+**Revisit when:** Records need search or sharing, or submit becomes automated
+(see SUB-1).
 
 ## Legacy LinkedIn decisions
 

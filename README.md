@@ -39,6 +39,12 @@ resume), reads each back, and prints field status without values. Everything
 else is left for you. It waits for Enter, then closes. Review and submit by
 hand.
 
+`inspect` writes unanswered questions to `data/unknowns.md`. Answers live in
+`config/answers.md` (`key | answer | source`, ignored); dropdown answers match the
+closest option (`ok~`). `open --headless` runs without waiting for Enter. Each
+`open` records the job in `data/applications.md` (set status to `submitted` by
+hand). The run ends with `required-empty: N` listing required fields still blank.
+
 ## Rules
 
 - Hosted-board domains only: `boards.greenhouse.io`, `job-boards.greenhouse.io`.

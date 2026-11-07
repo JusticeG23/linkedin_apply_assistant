@@ -47,6 +47,7 @@ def stub_job_fetch(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "fetch_greenhouse_job", lambda _url: make_job())
     monkeypatch.setattr(cli, "_chrome_installed", lambda: True)
     monkeypatch.setattr(cli, "UNKNOWNS_PATH", tmp_path / "unknowns.md")
+    monkeypatch.setattr(cli, "APPLICATIONS_PATH", tmp_path / "applications.md")
 
 
 class FakeLocator:
@@ -250,7 +251,8 @@ def test_open_fills_whitelist_never_clicks_and_prints_status_only(
         "browser: ok Google Chrome present",
     ]
     assert lines[5] == "form: ok application form present"
-    assert lines[6:] == [
+    assert lines[-1].startswith("recorded: ")
+    assert lines[6:-1] == [
         "first_name: ok",
         "last_name: ok",
         "email: ok",
@@ -261,8 +263,10 @@ def test_open_fills_whitelist_never_clicks_and_prints_status_only(
         "unanswered: 0 (see data/unknowns.md; run inspect to refresh)",
         "required-empty: 0",
     ]
+    # The recorded path is a tmp path in tests and may contain digits from a value.
+    printed = "\n".join(line for line in captured.out.splitlines() if not line.startswith("recorded: "))
     for value in VALUES:
-        assert value not in captured.out and value not in captured.err
+        assert value not in printed and value not in captured.err
 
 
 def test_open_skips_fields_missing_from_profile(tmp_path, monkeypatch, capsys):
