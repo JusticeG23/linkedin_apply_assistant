@@ -5,22 +5,48 @@ whitelist and a resume in a headed browser, then leaves submission to the human.
 """
 
 import argparse
+import io
 import json
 import os
 import re
 import shutil
+import socket
+import subprocess
 import sys
-from datetime import datetime
+import tempfile
+import time
+import urllib.request
+from contextlib import redirect_stdout
+from dataclasses import replace
+from datetime import datetime, timezone
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import yaml
 
-from .answers import Question, custom_questions, load_bank, page_question, plan_answers
+from .answers import (
+    Planned,
+    Question,
+    closest_option,
+    custom_questions,
+    load_bank,
+    page_question,
+    plan_answers,
+)
 from .client import InvalidJobUrlError, JobUrl, fetch_greenhouse_job, parse_job_url
+from .denylist import denied_by, load_denylist
 from .discovery import filter_board, search_board
 from .fill import fill_answers, fill_profile, scan_form, upload_resume
+from .search import (
+    LOGIN_WAIT_SECONDS,
+    REQUEST_GAP_SECONDS,
+    fetch_search_posts,
+    family_key,
+    load_role_families,
+    location_params,
+    screen_posts,
+)
 
 
 # Resolve from the installed module, not the caller's current directory.
@@ -28,6 +54,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 # Prepared resume PDFs live in role-family subdirectories under this root.
 DEFAULT_RESUME_ROOT = Path.home() / "Documents" / "resume" / "role_family_build"
 CHROME_FIX = "install Google Chrome from https://www.google.com/chrome"
+# `run` leaves its window open: one fresh user-data-dir per run (never the search profile).
+REVIEW_ROOT = Path.home() / ".config" / "greenhouse-assistant" / "review-windows"
+# Start tab Chrome opens with a new window (Playwright reports the new-tab-page URL).
+_START_PAGES = ("about:blank", "chrome://newtab/", "chrome://new-tab-page/")
+_MAC_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 # Answer bank (user data, git-ignored) and generated list of unbanked questions.
 ANSWERS_PATH = PROJECT_ROOT / "config" / "answers.md"
 UNKNOWNS_PATH = PROJECT_ROOT / "data" / "unknowns.md"
@@ -35,6 +66,22 @@ UNKNOWNS_PATH = PROJECT_ROOT / "data" / "unknowns.md"
 APPLICATIONS_PATH = PROJECT_ROOT / "data" / "applications.md"
 _APPLICATIONS_HEAD = "| date | company | title | url | resume | required-empty | status |"
 _KEY_WIDTH = 60
+# Unattended run summary (M5, SUM-1, D-039): one row per `run` in data/runs.md.
+RUNS_PATH = PROJECT_ROOT / "data" / "runs.md"
+_RUNS_HEAD = (
+    "| time (UTC) | query | read | matched | prefilled | fit pass | mismatches "
+    "| required-empty | unanswered | stopped | notes |"
+)
+# Per-run caps (GRD-1, GRD-3). Values live in config/guardrails.yaml; these are
+# only the fallback when that file is missing or a key is absent.
+#   max_read: postings given a fit evaluation per run (search, discover --filter)
+#   max_prefill: matches kept per run; also max URLs per `open` call
+#   max_pages: search result pages read by `search` (~12 jobs each; 3 s apart)
+DEFAULT_GUARDRAILS = {"max_read": 50, "max_prefill": 5, "max_pages": 8}
+# Pause between jobs when `open` gets several URLs (rate-limit guard).
+_OPEN_GAP_SECONDS = 10
+# `search` keywords when neither --query nor --family is given.
+DEFAULT_QUERY = "Software Engineer"
 # Profile keys the preflight reports on (values are never printed).
 _PROFILE_KEYS = ("first_name", "last_name", "email", "phone", "city")
 
@@ -54,6 +101,40 @@ def _project_config_path(filename: str) -> Path:
     return PROJECT_ROOT / "config" / filename
 
 
+def _guardrails() -> Dict[str, int]:
+    """Per-run caps from config/guardrails.yaml; code defaults fill missing keys."""
+    caps = dict(DEFAULT_GUARDRAILS)
+    path = _project_config_path("guardrails.yaml")
+    if not path.is_file():
+        return caps
+    loaded = _load_yaml_mapping(path, "guardrails")
+    for key in caps:
+        if key not in loaded:
+            continue
+        value = loaded[key]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f"guardrails {key} must be a positive integer in {path.name}")
+        caps[key] = value
+    return caps
+
+
+def _caps(args: argparse.Namespace) -> Dict[str, int]:
+    """Config caps, overridden by --limit (max_prefill), --max-read, --pages when given."""
+    caps = _guardrails()
+    for flag, key in (("limit", "max_prefill"), ("max_read", "max_read"), ("pages", "max_pages")):
+        if getattr(args, flag, None) is not None:
+            caps[key] = getattr(args, flag)
+    return caps
+
+
+def _run_counts(caps: Mapping[str, int], read: int, matched: int, shown: int, stopped: str) -> str:
+    """Run summary head: postings read vs cap, matches, shown, and why reading stopped."""
+    return (
+        f"read {read}/{caps['max_read']} (max_read), matched {matched}, "
+        f"shown {shown} (max_prefill {caps['max_prefill']}), stopped: {stopped}"
+    )
+
+
 def _require_file(value: str, label: str, suffix: Optional[str] = None) -> Path:
     path = Path(value).expanduser()
     if not path.is_file():
@@ -61,6 +142,16 @@ def _require_file(value: str, label: str, suffix: Optional[str] = None) -> Path:
     if suffix is not None and path.suffix.lower() != suffix:
         raise ValueError(f"{label} must have {suffix} extension")
     return path.resolve()
+
+
+def _resume_root(value: Optional[str]) -> Path:
+    return Path(value or os.environ.get("RESUME_ROOT") or DEFAULT_RESUME_ROOT).expanduser()
+
+
+def _family_dirs(root: Path) -> List[str]:
+    if not root.is_dir():
+        raise ValueError(f"resume root not found: {root} (set --resume-root or $RESUME_ROOT)")
+    return sorted(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
 
 
 def _resume_pdfs(root: Path) -> list:
@@ -119,29 +210,11 @@ def _question_counts(job: Any) -> Dict[str, int]:
     }
 
 
-def _unknowns_table(unknown: Sequence[Tuple[Question, str]]) -> str:
-    head = ["id", "key", "label", "type", "required", "options", "note", "source"]
-    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
-    for question, note in unknown:
-        cells = [
-            question.control,
-            question.key,
-            question.label,
-            question.kind or question.api_type,
-            "yes" if question.required else "no",
-            " ; ".join(question.options),
-            note,
-            question.source,
-        ]
-        lines.append("| " + " | ".join(_cell(c) for c in cells) + " |")
-    return "\n".join(lines) + "\n"
-
-
 def _inspect(url: str) -> Dict[str, Any]:
     job = fetch_greenhouse_job(url)
     questions = custom_questions(job.payload)
-    answered, unknown = plan_answers(questions, load_bank(ANSWERS_PATH))
-    _write_unknowns(unknown)
+    answered, unknown = _plan(questions, _answer_layers(job.job_url))
+    _write_unknowns(job.job_url, unknown)
     print(
         f"unknowns: {UNKNOWNS_PATH} ({len(questions)} questions, "
         f"{len(answered)} answered, {len(unknown)} unknown)",
@@ -159,9 +232,142 @@ def _inspect(url: str) -> Dict[str, Any]:
     }
 
 
-def _write_unknowns(unknown: Sequence[Tuple[Question, str]]) -> None:
+_UNKNOWNS_HEAD = [
+    "status", "job", "id", "key", "label", "type", "required", "options", "answer", "source", "note",
+]
+# Column indexes into an unknowns row (see _UNKNOWNS_HEAD).
+_U_STATUS, _U_JOB, _U_KEY, _U_ANSWER, _U_SOURCE, _U_NOTE = 0, 1, 3, 8, 9, 10
+
+
+def _write_unknowns(job_url: str, unknown: Sequence[Tuple[Question, str]]) -> None:
+    """Merge one job's unanswered questions into data/unknowns.md, keyed by (job URL, key).
+
+    Rows of other jobs are kept. This job's rows are replaced by the current run;
+    rows for keys no longer unanswered are dropped, unless they hold a status or
+    an answer (proposed/confirmed, AGT-3), which is kept.
+    """
+    job = _cell(job_url)
+    fresh: Dict[str, list] = {}
+    for question, note in unknown:
+        fresh[_cell(question.key)] = [
+            "unanswered",
+            job,
+            _cell(question.control),
+            _cell(question.key),
+            _cell(question.label),
+            _cell(question.kind or question.api_type),
+            "yes" if question.required else "no",
+            _cell(" ; ".join(question.options)),
+            "",
+            _cell(question.source),
+            _cell(note),
+        ]
+    out: list = []
+    for cells in _unknowns_rows():
+        if cells[_U_JOB] != job:
+            out.append(cells)
+        elif cells[_U_KEY] in fresh:
+            row = fresh.pop(cells[_U_KEY])
+            if _kept(cells):
+                # Keep the answer, status, source and note already set on this row.
+                for index in (_U_STATUS, _U_ANSWER, _U_SOURCE, _U_NOTE):
+                    row[index] = cells[index]
+            out.append(row)
+        elif _kept(cells):
+            out.append(cells)
+    out += fresh.values()
+    lines = ["| " + " | ".join(_UNKNOWNS_HEAD) + " |", "|" + "---|" * len(_UNKNOWNS_HEAD)]
+    lines += ["| " + " | ".join(cells) + " |" for cells in out]
     UNKNOWNS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    UNKNOWNS_PATH.write_text(_unknowns_table(unknown), encoding="utf-8")
+    UNKNOWNS_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _unknowns_rows() -> list:
+    """Existing data rows (raw cells) in the current 11-column format.
+
+    Pre-AGT-3 files (10 columns, no ``answer``) are migrated in memory; other lines are dropped.
+    """
+    if not UNKNOWNS_PATH.is_file():
+        return []
+    rows = []
+    for line in UNKNOWNS_PATH.read_text(encoding="utf-8").splitlines():
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip())][1:-1]
+        if len(cells) == 10 and cells[1].startswith("https://"):
+            # Old order: ... options, note, source -> new: ... options, answer, source, note.
+            cells = cells[:8] + ["", cells[9], cells[8]]
+        if len(cells) == len(_UNKNOWNS_HEAD) and cells[1].startswith("https://"):
+            rows.append(cells)
+    return rows
+
+
+def _kept(cells: Sequence[str]) -> bool:
+    """A row that DO or a proposal has touched: non-unanswered status or any answer."""
+    return cells[_U_STATUS] != "unanswered" or bool(cells[_U_ANSWER])
+
+
+def _answer_layers(job_url: str) -> List[Dict[str, str]]:
+    """Answer maps for inspect/open, highest priority first (D-027, D-028).
+
+    Order: ``config/answers.md`` bank, then ``confirmed`` rows of any job (same key),
+    then this job's ``proposed``/``confirmed`` rows. Rows with an empty answer are
+    ignored; ``proposed`` rows of other jobs are never used.
+    """
+    job = _cell(job_url)
+    this_job: Dict[str, str] = {}
+    confirmed: Dict[str, str] = {}
+    for cells in _unknowns_rows():
+        answer = cells[_U_ANSWER].replace("\\|", "|").strip()
+        key = cells[_U_KEY].replace("\\|", "|").strip()
+        if not answer or not key:
+            continue
+        if cells[_U_STATUS] == "confirmed":
+            confirmed.setdefault(key, answer)
+        if cells[_U_JOB] == job and cells[_U_STATUS] in ("proposed", "confirmed"):
+            this_job.setdefault(key, answer)
+    return [load_bank(ANSWERS_PATH), confirmed, this_job]
+
+
+def _selectable(planned: Planned, question: Question) -> bool:
+    """Every chosen value is (or closely matches) a page option; unknown options pass."""
+    if planned.kind not in ("select", "multi") or not question.options:
+        return True
+    return all(closest_option(value, question.options) is not None for value in planned.values)
+
+
+def _plan(
+    questions: Sequence[Question], layers: Sequence[Mapping[str, str]]
+) -> Tuple[List[Planned], List[Tuple[Question, str]]]:
+    """Answer each question from the first layer whose answer resolves to a page option.
+
+    A bank answer that matches no option falls through to the next layer instead of
+    becoming a ``mismatch`` (the bank still wins whenever it resolves).
+    """
+    answered: List[Planned] = []
+    unknown: List[Tuple[Question, str]] = []
+    for question in questions:
+        if not question.kind:
+            unknown.append((question, "unsupported type"))
+            continue
+        tried = False
+        for layer in layers:
+            if not layer.get(question.key):
+                continue
+            tried = True
+            planned, _ = plan_answers([question], layer)
+            if planned and _selectable(planned[0], question):
+                answered.append(planned[0])
+                break
+        else:
+            unknown.append((question, "answer not in options" if tried else "no answer"))
+    return answered, unknown
+
+
+def _page_question(item: Mapping[str, Any]) -> Question:
+    """Live-scan item as a Question; an unlabelled checkbox gets key ``checkbox:<id>``."""
+    question = page_question(item)
+    if item["type"] == "checkbox" and not question.label:
+        question = replace(question, key=f"checkbox:{item['id']}", kind="checkbox")
+    return question
 
 
 def _cell(value: str) -> str:
@@ -223,22 +429,21 @@ def _discover(args: argparse.Namespace) -> str:
             f"{search.unclassified} unclassified excluded)"
         )
     else:
-        criteria = _load_yaml_mapping(_project_config_path("criteria.yaml"), "criteria")
-        context_path = _project_config_path("context_rules.yaml")
-        context_rules = (
-            _load_yaml_mapping(context_path, "context rules")
-            if context_path.is_file()
-            else {}
+        caps = _caps(args)
+        criteria, context_rules = _fit_config()
+        result = filter_board(
+            search, criteria, context_rules, _denylist(),
+            max_read=caps["max_read"], max_matches=caps["max_prefill"],
         )
-        result = filter_board(search, criteria, context_rules)
-        table = _table([job for job, _ in result.matches], [fit for _, fit in result.matches])
+        shown = result.matches
+        table = _table([job for job, _ in shown], [fit for _, fit in shown])
         reasons = ", ".join(
             f"{code}={count}" for code, count in result.rejection_reason_counts.items()
         )
         summary = (
-            f"{len(result.matches)} matched, {result.rejected} rejected of "
-            f"{len(search.candidates)} open jobs on board {search.board_token}; "
-            f"rejection reasons: {reasons or 'none'}"
+            f"{_run_counts(caps, result.read, len(result.matches), len(shown), result.stopped)}; "
+            f"{result.rejected} rejected of {len(search.candidates)} open jobs on board "
+            f"{search.board_token}; rejection reasons: {reasons or 'none'}"
         )
     text = f"{table}\n\n{summary}\n"
     if args.out:
@@ -248,6 +453,136 @@ def _discover(args: argparse.Namespace) -> str:
     return text
 
 
+def _fit_config() -> Tuple[Mapping[str, Any], Mapping[str, Any]]:
+    criteria = _load_yaml_mapping(_project_config_path("criteria.yaml"), "criteria")
+    context_path = _project_config_path("context_rules.yaml")
+    context_rules = (
+        _load_yaml_mapping(context_path, "context rules") if context_path.is_file() else {}
+    )
+    return criteria, context_rules
+
+
+def _family_list(root: Path) -> str:
+    """`search --family list`: each resume role-family dir and its keywords row (if any)."""
+    rows = load_role_families(_project_config_path("role_families.md"))
+    lines = [
+        f"{name} | {rows.get(family_key(name), '(no row in config/role_families.md)')}"
+        for name in _family_dirs(root)
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _family_query(family: str, root: Path) -> Tuple[str, str, str]:
+    """(dir name, keywords, PDF `open --resume` would pick) for `search --family`."""
+    dirs = _family_dirs(root)
+    name = next((d for d in dirs if family_key(d) == family_key(family)), None)
+    if name is None:
+        raise ValueError(
+            f"--family {family!r} is not a resume directory under {root}; "
+            f"choose one of: {', '.join(dirs) or 'none'} (or --family list)"
+        )
+    keywords = load_role_families(_project_config_path("role_families.md")).get(family_key(name))
+    if keywords is None:
+        raise ValueError(
+            f"no keywords for family {name!r}; add a row '| {name} | <keywords> |' "
+            "to config/role_families.md"
+        )
+    resume = _resolve_resume(name, root).relative_to(root).as_posix()
+    return name, keywords, resume
+
+
+def _search(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    """Logged-in my.greenhouse.io search (server-side location), then fit + denylist.
+
+    Returns the markdown text and run stats for `run` (query, read, matched, shown, stopped).
+    """
+    if args.family == "list":
+        return _family_list(_resume_root(args.resume_root)), {}
+    query = args.query or DEFAULT_QUERY
+    family_line = ""
+    family_terms: List[str] = []
+    if args.family is not None:
+        name, keywords, resume = _family_query(args.family, _resume_root(args.resume_root))
+        query = args.query or keywords
+        # The family's own keywords count as allowed title terms for this run
+        # (D-029 role gate would otherwise reject e.g. "Applied AI Engineer").
+        family_terms = [keywords]
+        family_line = f"family {name}: query {query!r}; open --resume {name} would use {resume}\n\n"
+    caps = _caps(args)
+    posts = fetch_search_posts(
+        query, location_params(args.location), caps["max_pages"],
+        getattr(args, "login_wait", LOGIN_WAIT_SECONDS),
+    )
+    kept, not_hosted = screen_posts(posts)
+    criteria, context_rules = _fit_config()
+    if family_terms:
+        allowed = list(criteria.get("allowed_role_terms") or []) + family_terms
+        criteria = {**criteria, "allowed_role_terms": allowed}
+    denylist = _denylist()
+    matches: List[Tuple[Any, str]] = []
+    rejected = 0
+    reason_counts: Dict[str, int] = {}
+    read = 0
+    stopped = "exhausted"
+    for result in kept:
+        if len(matches) >= caps["max_prefill"]:
+            stopped = "max_prefill"
+            break
+        if read >= caps["max_read"]:
+            stopped = "max_read"
+            break
+        if read:
+            time.sleep(REQUEST_GAP_SECONDS)  # one fit evaluation per row; spaced
+        found = filter_board(result, criteria, context_rules, denylist)
+        # A denylisted row is refused without a fit evaluation, so it is not "read".
+        read += found.read
+        matches += list(found.matches)
+        rejected += found.rejected
+        for code, count in found.rejection_reason_counts.items():
+            reason_counts[code] = reason_counts.get(code, 0) + count
+    shown = matches[: caps["max_prefill"]]
+    table = _search_table(shown)
+    reasons = ", ".join(f"{code}={count}" for code, count in sorted(reason_counts.items()))
+    summary = (
+        f"{_run_counts(caps, read, len(matches), len(shown), stopped)}; "
+        f"{rejected} rejected of {len(kept)} rows '{query}' at {args.location} "
+        f"({len(posts)} unique results over up to {caps['max_pages']} pages; "
+        f"{not_hosted} not on job-boards dropped); rejection reasons: {reasons or 'none'}"
+    )
+    text = f"{family_line}{table}\n\n{summary}\n"
+    if args.out:
+        out = Path(args.out).expanduser()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+    stats = {"query": query, "read": read, "matched": len(matches), "shown": shown, "stopped": stopped}
+    return text, stats
+
+
+def _search_table(rows: Sequence[Tuple[Any, str]]) -> str:
+    head = ["#", "Board", "Job id", "Company", "Title", "Location", "URL", "Fit"]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for number, (job, fit) in enumerate(rows, 1):
+        cells = [
+            str(number),
+            job.board_token,
+            str(job.job_id),
+            _cell(str(job.payload.get("company_name") or "")),
+            _cell(str(job.payload.get("title") or "")),
+            _cell(_location(job.payload)),
+            job.job_url,
+            _cell(fit),
+        ]
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def _denylist() -> list:
+    path = _project_config_path("denylist.md")
+    if not path.is_file():
+        raise ValueError(f"denylist file missing: {path}")
+    return load_denylist(path)
+
+
 def _playwright() -> Any:
     # Lazy import keeps inspect/discover free of browser dependencies.
     from playwright.sync_api import sync_playwright
@@ -255,11 +590,52 @@ def _playwright() -> Any:
     return sync_playwright()
 
 
-def _chrome_installed() -> bool:
+def _chrome_binary() -> Optional[str]:
     """Installed Google Chrome app (macOS) or a Chrome-like binary on PATH."""
-    if Path("/Applications/Google Chrome.app").exists():
-        return True
-    return any(shutil.which(name) for name in ("google-chrome", "chrome", "chromium"))
+    if Path(_MAC_CHROME).exists():
+        return _MAC_CHROME
+    for name in ("google-chrome", "chrome", "chromium"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def _chrome_installed() -> bool:
+    return _chrome_binary() is not None
+
+
+def _launch_detached(playwright: Any) -> Any:
+    """Start headed Chrome as its own session (survives this process), attach over CDP.
+
+    The window gets a fresh user-data-dir under REVIEW_ROOT and a free port on
+    127.0.0.1. Attaching does not own the browser: the caller must not close it.
+    """
+    binary = _chrome_binary()
+    if binary is None:
+        raise RuntimeError("Google Chrome not found")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    REVIEW_ROOT.mkdir(parents=True, exist_ok=True)
+    user_dir = tempfile.mkdtemp(prefix=datetime.now().strftime("%Y%m%d-%H%M%S-"), dir=REVIEW_ROOT)
+    subprocess.Popen(
+        [binary, f"--remote-debugging-port={port}", f"--user-data-dir={user_dir}",
+         "--no-first-run", "--no-default-browser-check"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    endpoint = f"http://127.0.0.1:{port}"
+    deadline = time.monotonic() + 20
+    while True:
+        try:
+            urllib.request.urlopen(f"{endpoint}/json/version", timeout=1).close()
+            break
+        except OSError:
+            if time.monotonic() > deadline:
+                raise RuntimeError("Chrome did not open its debugging port")
+            time.sleep(0.25)
+    return playwright.chromium.connect_over_cdp(endpoint)
 
 
 def _same_job(landed_url: str, expected: JobUrl) -> bool:
@@ -284,124 +660,270 @@ def _fail(name: str, detail: str, fix: Optional[str] = None) -> int:
 
 
 def _open(args: argparse.Namespace) -> int:
-    root = Path(args.resume_root or os.environ.get("RESUME_ROOT") or DEFAULT_RESUME_ROOT)
-    root = root.expanduser()
-    if args.resume == "list":
+    root = _resume_root(args.resume_root)
+    if args.resume == ["list"]:
         print("\n".join(pdf.as_posix() for pdf in _resume_pdfs(root)))
         return 0
+    max_prefill = _guardrails()["max_prefill"]
+    if len(args.url) > max_prefill:
+        return _fail(
+            "limit",
+            f"{len(args.url)} URLs given; max_prefill is {max_prefill} "
+            "(config/guardrails.yaml); open at most that many per run",
+        )
+    # --resume once applies to every URL; otherwise one --resume per URL, in order.
+    if len(args.resume) not in (1, len(args.url)):
+        return _fail("resume", "give --resume once, or once per URL")
+    choices = args.resume * len(args.url) if len(args.resume) == 1 else args.resume
 
-    # Preflight: each check runs before the browser launches and fails fast.
+    # Preflight per URL: a failed job is reported and skipped; the rest still open.
+    ready = []
+    for url, choice in zip(args.url, choices):
+        prepared = _preflight(url, choice, args, root)
+        if prepared is not None:
+            ready.append(prepared)
+    if not ready:
+        return 2
+    if not _chrome_installed():
+        return _fail("browser", "Google Chrome not found", CHROME_FIX)
+    print("browser: ok Google Chrome present")
+
+    # One headed browser window; one tab per job. `detach` (run) leaves it open.
+    detach = getattr(args, "detach", False)
+    with _playwright() as playwright:
+        try:
+            if detach:
+                browser = _launch_detached(playwright)
+            else:
+                browser = playwright.chromium.launch(channel="chrome", headless=args.headless)
+        except Exception as exc:
+            return _fail("browser", _describe(exc), CHROME_FIX)
+        try:
+            context = browser.contexts[0] if detach and browser.contexts else browser.new_context()
+            status = 0
+            tabs = []
+            for index, (job_url, job, profile, resume_pdf) in enumerate(ready):
+                if index:
+                    time.sleep(_OPEN_GAP_SECONDS)
+                tabs.append(context.new_page())
+                if _prefill(tabs[-1], job_url, job, profile, resume_pdf) != 0:
+                    status = 2
+            if detach:
+                # Drop the start page Chrome opened with the window; job tabs stay.
+                for page in context.pages:
+                    if page not in tabs and page.url in _START_PAGES:
+                        page.close()
+                return status
+            if args.headless:
+                return status
+            input(
+                "Review the form and submit it yourself; this tool never submits. "
+                "Press Enter to close the browser."
+            )
+            return status
+        finally:
+            if not detach:
+                browser.close()
+
+
+def _preflight(url: str, choice: str, args: argparse.Namespace, root: Path) -> Optional[Tuple[Any, Any, Mapping[str, Any], Path]]:
+    """Checks that run before any browser launch; None when this job must not open."""
     try:
-        job_url = parse_job_url(args.url)
+        job_url = parse_job_url(url)
     except InvalidJobUrlError as exc:
-        return _fail("url", str(exc))
+        _fail("url", str(exc))
+        return None
     print(f"url: ok {job_url.board_token} job {job_url.job_id}")
 
     try:
         job = fetch_greenhouse_job(job_url.original_url)
     except Exception as exc:
-        return _fail("job", _describe(exc))
+        _fail("job", _describe(exc))
+        return None
     print(f"job: ok {job.payload.get('title')} | {job.payload.get('company_name')}")
+    if not str(job.payload.get("company_name") or "").strip():
+        _fail("company", "company_missing: no company name; denylist cannot be checked; not opened")
+        return None
+    try:
+        denied = denied_by(job.payload.get("company_name"), _denylist())
+    except ValueError as exc:
+        _fail("denylist", str(exc))
+        return None
+    if denied is not None:
+        _fail("company", f"{job.payload.get('company_name')!r} is denylisted ({denied}); not opened")
+        return None
 
     try:
         profile = _load_yaml_mapping(_require_file(args.profile, "profile"), "profile")
     except ValueError as exc:
-        return _fail("profile", str(exc))
+        _fail("profile", str(exc))
+        return None
     present = [key for key in _PROFILE_KEYS if _has_value(profile, key)]
     missing = [key for key in _PROFILE_KEYS if key not in present]
     if not present:
-        return _fail("profile", f"none of {', '.join(_PROFILE_KEYS)} is set")
+        _fail("profile", f"none of {', '.join(_PROFILE_KEYS)} is set")
+        return None
     detail = f"; missing {', '.join(missing)}" if missing else ""
     print(f"profile: {'warn' if missing else 'ok'} present {', '.join(present)}{detail}")
 
     try:
-        resume_pdf = _resolve_resume(args.resume, root)
+        resume_pdf = _resolve_resume(choice, root)
     except ValueError as exc:
-        return _fail("resume", str(exc))
+        _fail("resume", str(exc))
+        return None
     with resume_pdf.open("rb") as source:
         header = source.read(5)
     size = resume_pdf.stat().st_size
     if size == 0 or header != b"%PDF-":
-        return _fail("resume", f"{resume_pdf.name} is empty or not a PDF")
+        _fail("resume", f"{resume_pdf.name} is empty or not a PDF")
+        return None
     print(f"resume: ok {resume_pdf.parent.name}/{resume_pdf.name} ({size} bytes)")
+    return job_url, job, profile, resume_pdf
 
-    if not _chrome_installed():
-        return _fail("browser", "Google Chrome not found", CHROME_FIX)
-    print("browser: ok Google Chrome present")
 
-    with _playwright() as playwright:
-        try:
-            browser = playwright.chromium.launch(channel="chrome", headless=args.headless)
-        except Exception as exc:
-            return _fail("browser", _describe(exc), CHROME_FIX)
-        try:
-            page = browser.new_page()
-            page.goto(job_url.original_url)
-            if not _same_job(page.url, job_url):
-                return _fail("landing", f"browser landed on {page.url}, not the requested job")
-            if page.locator("#first_name").count() == 0:
-                return _fail(
-                    "form",
-                    f"application form not found (title {page.title()!r}, "
-                    f"url {page.url}, inputs {page.locator('input').count()})",
-                )
-            print("form: ok application form present")
-            statuses: Dict[str, str] = dict(fill_profile(page, profile))
-            statuses["resume"] = upload_resume(page, resume_pdf)
-            for name, status in statuses.items():
-                print(f"{name}: {status}")
-            bank = load_bank(ANSWERS_PATH)
-            planned, unknown = plan_answers(custom_questions(job.payload), bank)
-            for key, status in fill_answers(page, planned).items():
-                shown = key if len(key) <= _KEY_WIDTH else key[: _KEY_WIDTH - 3] + "..."
-                print(f"{shown}: {status}")
-            # Live scan after fills: anything not handled above (API omits some DOM questions).
-            handled = {"first_name", "last_name", "email", "phone", "candidate-location", "resume"}
-            handled |= {item.control for item in planned} | {q.control for q, _ in unknown}
-            page_unknown = []
-            for item in scan_form(page, sorted(handled), with_options=True):
-                question = page_question(item)
-                options = " ; ".join(question.options) or "-"
-                print(
-                    f"page {item['id']}: {question.label or '(no label)'} "
-                    f"[{item['type']}, required {'yes' if item['required'] else 'no'}, "
-                    f"{'empty' if item['empty'] else 'filled'}] options: {options}"
-                )
-                if not item["empty"]:
-                    continue
-                page_planned, page_missed = plan_answers([question], bank)
-                for key, status in fill_answers(page, page_planned).items():
-                    print(f"{key}: {status}")
-                page_unknown += page_missed
-            _write_unknowns(unknown + page_unknown)
-            print(
-                f"unanswered: {len(unknown) + len(page_unknown)} "
-                "(see data/unknowns.md; run inspect to refresh)"
+def _prefill(page: Any, job_url: JobUrl, job: Any, profile: Mapping[str, Any], resume_pdf: Path) -> int:
+    """Open one job in its tab, prefill, read back and record it. 0 ok, 2 failed."""
+    page.goto(job_url.original_url)
+    if not _same_job(page.url, job_url):
+        return _fail("landing", f"browser landed on {page.url}, not the requested job")
+    if page.locator("#first_name").count() == 0:
+        return _fail(
+            "form",
+            f"application form not found (title {page.title()!r}, "
+            f"url {page.url}, inputs {page.locator('input').count()})",
+        )
+    print("form: ok application form present")
+    statuses: Dict[str, str] = dict(fill_profile(page, profile))
+    statuses["resume"] = upload_resume(page, resume_pdf)
+    for name, status in statuses.items():
+        print(f"{name}: {status}")
+    bank = _answer_layers(job.job_url)
+    planned, unknown = _plan(custom_questions(job.payload), bank)
+    bank_status = fill_answers(page, planned)
+    # Live scan after fills: anything not handled above (API omits some DOM questions).
+    handled = {"first_name", "last_name", "email", "phone", "candidate-location", "resume"}
+    handled |= {item.control for item in planned} | {q.control for q, _ in unknown}
+    page_unknown = []
+    for item in scan_form(page, sorted(handled), with_options=True):
+        question = _page_question(item)
+        options = " ; ".join(question.options) or "-"
+        print(
+            f"page {item['id']}: {question.label or '(no label)'} "
+            f"[{item['type']}, required {'yes' if item['required'] else 'no'}, "
+            f"{'empty' if item['empty'] else 'filled'}] options: {options}"
+        )
+        if not item["empty"]:
+            continue
+        page_planned, page_missed = _plan([question], bank)
+        for key, status in fill_answers(page, page_planned).items():
+            print(f"{key}: {status}")
+        page_unknown += page_missed
+    # EEO race renders only after Hispanic/Latino is answered; retry the misses now.
+    late = [item for item in planned if bank_status.get(item.key) == "missing"]
+    bank_status.update(fill_answers(page, late))
+    for key, status in bank_status.items():
+        shown = key if len(key) <= _KEY_WIDTH else key[: _KEY_WIDTH - 3] + "..."
+        print(f"{shown}: {status}")
+    _write_unknowns(job.job_url, unknown + page_unknown)
+    print(
+        f"unanswered: {len(unknown) + len(page_unknown)} "
+        "(see data/unknowns.md; run inspect to refresh)"
+    )
+    required_empty = [
+        item for item in scan_form(page, [], with_options=False)
+        if item["required"] and item["empty"]
+    ]
+    print(f"required-empty: {len(required_empty)}")
+    for item in required_empty[:20]:
+        print(item["label"] or f"(no label: {item['id']})")
+    _record_application(
+        str(job.payload.get("company_name") or ""),
+        str(job.payload.get("title") or ""),
+        f"https://job-boards.greenhouse.io/{job_url.board_token}/jobs/{job_url.job_id}",
+        f"{resume_pdf.parent.name}/{resume_pdf.name}",
+        len(required_empty),
+    )
+    print(f"recorded: {APPLICATIONS_PATH}")
+    return 0
+
+
+def _run(args: argparse.Namespace) -> int:
+    """Unattended run (M5): search, headless open of the matches, one summary line.
+
+    Never submits. Appends one row to data/runs.md and prints the same run as one line.
+    A login wall stops the run with notes ``login needed`` (no wait for sign-in).
+    """
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%MZ")
+    resume = args.resume or args.family
+    row: Dict[str, Any] = {
+        "query": DEFAULT_QUERY, "read": 0, "matched": 0, "shown": 0, "stopped": "-",
+        "prefilled": 0, "mismatches": 0, "required": 0, "unanswered": 0, "notes": "ok",
+    }
+    code = 0
+    try:
+        if resume is None:
+            raise ValueError("give --family or --resume (the resume PDF open attaches)")
+        # Same query rules as `search`: --family gives its keywords, else DEFAULT_QUERY.
+        search_args = argparse.Namespace(
+            query=None, out=None, family=args.family, resume_root=args.resume_root,
+            location=args.location, pages=args.pages, limit=args.limit,
+            max_read=args.max_read, login_wait=0.0,
+        )
+        _, stats = _search(search_args)
+        row.update(
+            query=stats["query"], read=stats["read"], matched=stats["matched"],
+            shown=len(stats["shown"]), stopped=stats["stopped"],
+        )
+        if stats["shown"]:
+            open_args = argparse.Namespace(
+                url=[job.job_url for job, _ in stats["shown"]], resume=[resume],
+                resume_root=args.resume_root, headless=False, detach=True, profile=args.profile,
             )
-            required_empty = [
-                item for item in scan_form(page, [], with_options=False)
-                if item["required"] and item["empty"]
-            ]
-            print(f"required-empty: {len(required_empty)}")
-            for item in required_empty[:20]:
-                print(item["label"] or f"(no label: {item['id']})")
-            _record_application(
-                str(job.payload.get("company_name") or ""),
-                str(job.payload.get("title") or ""),
-                f"https://job-boards.greenhouse.io/{job_url.board_token}/jobs/{job_url.job_id}",
-                f"{resume_pdf.parent.name}/{resume_pdf.name}",
-                len(required_empty),
-            )
-            print(f"recorded: {APPLICATIONS_PATH}")
-            if args.headless:
-                return 0
-            input(
-                "Review the form and submit it yourself; this tool never submits. "
-                "Press Enter to close the browser."
-            )
-            return 0
-        finally:
-            browser.close()
+            captured = io.StringIO()
+            with redirect_stdout(captured):
+                code = _open(open_args)
+            out = captured.getvalue()
+            print(out, end="")
+            row["prefilled"] = len(re.findall(r"^recorded: ", out, re.M))
+            row["mismatches"] = len(re.findall(r": mismatch$", out, re.M))
+            row["required"] = sum(int(n) for n in re.findall(r"^required-empty: (\d+)$", out, re.M))
+            row["unanswered"] = sum(int(n) for n in re.findall(r"^unanswered: (\d+)", out, re.M))
+            if code:
+                row["notes"] = f"open failed ({row['shown'] - row['prefilled']} of {row['shown']} not prefilled)"
+        elif row["matched"] == 0:
+            row["notes"] = "no matches"
+    except Exception as exc:
+        code = 2
+        if "login needed" in str(exc):
+            row["notes"] = "login needed"
+            print("login needed: sign in to my.greenhouse.io in the search profile, then rerun",
+                  file=sys.stderr)
+        else:
+            row["notes"] = _describe(exc)
+            print(f"error: {_describe(exc)}", file=sys.stderr)
+
+    line = (
+        f"{stamp} {row['query']}: read {row['read']}, matched {row['matched']}, "
+        f"prefilled {row['prefilled']}, mismatches {row['mismatches']}, "
+        f"required-empty {row['required']}, unanswered {row['unanswered']}"
+        f", stopped {row['stopped']}"
+        + ("" if row["notes"] == "ok" else f"; notes: {row['notes']}")
+    )
+    cells = [stamp, row["query"], row["read"], row["matched"], row["prefilled"], row["shown"],
+             row["mismatches"], row["required"], row["unanswered"], row["stopped"], row["notes"]]
+    if not RUNS_PATH.is_file():
+        RUNS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        RUNS_PATH.write_text(_RUNS_HEAD + "\n|" + "---|" * 11 + "\n", encoding="utf-8")
+    with RUNS_PATH.open("a", encoding="utf-8") as runs:
+        runs.write("| " + " | ".join(_cell(str(c)) for c in cells) + " |\n")
+    print(line)
+    return code
+
+
+def _positive_int(text: str) -> int:
+    if not text.isdigit() or int(text) < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return int(text)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -418,20 +940,87 @@ def _build_parser() -> argparse.ArgumentParser:
         help="list all open jobs on a seed Greenhouse board as a markdown table",
         description=(
             "Search only by default: lists every open job on the seed's board. "
-            "--filter additionally applies config/criteria.yaml and, when present, "
-            "config/context_rules.yaml, adding a Fit column."
+            "--filter additionally applies config/criteria.yaml, config/context_rules.yaml, "
+            "and config/denylist.md, adds a Fit column, and keeps at most --limit matches."
         ),
     )
     discover_parser.add_argument("url", help="supported hosted Greenhouse seed job URL")
     discover_parser.add_argument(
         "--filter",
         action="store_true",
-        help="apply fit criteria after the search; keep only matches",
+        help="apply fit criteria and config/denylist.md after the search; keep only matches",
+    )
+    discover_parser.add_argument(
+        "--limit",
+        type=_positive_int,
+        metavar="N",
+        help="with --filter, keep at most N matches (default: max_prefill in config/guardrails.yaml)",
+    )
+    discover_parser.add_argument(
+        "--max-read",
+        type=_positive_int,
+        metavar="N",
+        help="with --filter, read at most N postings (default: max_read in config/guardrails.yaml)",
     )
     discover_parser.add_argument(
         "--out",
         metavar="PATH",
         help="also write the table to this markdown file (e.g. data/discover-{board}.md)",
+    )
+
+    search_parser = commands.add_parser(
+        "search",
+        help="search logged-in my.greenhouse.io; keep fit matches",
+        description=(
+            "Read-only search through your own logged-in my.greenhouse.io session "
+            "(persistent Chrome profile ~/.config/greenhouse-assistant/chrome-profile; "
+            "if signed out, log in in the open window). Keeps rows on job-boards URLs, "
+            "applies fit criteria (location from config/criteria.yaml), drops denylisted companies. "
+            "Never applies or submits."
+        ),
+    )
+    search_parser.add_argument(
+        "--query",
+        help=f"search keywords (overrides --family; default '{DEFAULT_QUERY}')",
+    )
+    search_parser.add_argument(
+        "--family",
+        metavar="NAME",
+        help=(
+            "resume role-family dir (e.g. data_platform); its keywords come from "
+            "config/role_families.md; 'list' prints the families"
+        ),
+    )
+    search_parser.add_argument(
+        "--resume-root",
+        metavar="PATH",
+        help=f"resume PDF root for --family (default: $RESUME_ROOT or {DEFAULT_RESUME_ROOT})",
+    )
+    search_parser.add_argument(
+        "--location",
+        default="Mountain View, CA",
+        help="only 'Mountain View, CA' for now: sent as the server location filter (fit decides locations)",
+    )
+    search_parser.add_argument(
+        "--pages",
+        type=_positive_int,
+        metavar="N",
+        help="search result pages to read (default: max_pages in config/guardrails.yaml; 3 s apart)",
+    )
+    search_parser.add_argument(
+        "--limit",
+        type=_positive_int,
+        metavar="N",
+        help="keep at most N matches (default: max_prefill in config/guardrails.yaml)",
+    )
+    search_parser.add_argument(
+        "--max-read",
+        type=_positive_int,
+        metavar="N",
+        help="read at most N postings for fit (default: max_read in config/guardrails.yaml)",
+    )
+    search_parser.add_argument(
+        "--out", metavar="PATH", help="also write the table to this markdown file"
     )
 
     open_parser = commands.add_parser(
@@ -442,14 +1031,18 @@ def _build_parser() -> argparse.ArgumentParser:
             "Other fields are left for you. Never submits."
         ),
     )
-    open_parser.add_argument("url", help="supported hosted Greenhouse job URL")
+    open_parser.add_argument(
+        "url", nargs="+", help="one or more supported hosted Greenhouse job URLs (one tab each)"
+    )
     open_parser.add_argument(
         "--resume",
         required=True,
+        action="append",
         help=(
             "resume to attach: 'list' (print choices and exit), a role-family "
             "directory (e.g. data_platform), a PDF filename substring "
-            "(e.g. Software_Engineer_II), or a .pdf path"
+            "(e.g. Software_Engineer_II), or a .pdf path. Repeat once per URL "
+            "(in order) to pick a different resume per job; once applies to all"
         ),
     )
     open_parser.add_argument(
@@ -467,6 +1060,31 @@ def _build_parser() -> argparse.ArgumentParser:
         default=str(_project_config_path("applicant.yaml")),
         help="private applicant profile (defaults to config/applicant.yaml)",
     )
+
+    run_parser = commands.add_parser(
+        "run",
+        help="unattended: search, prefill matches in a window left open for review (never submits)",
+        description=(
+            "Search (as `search`), then open the matches in a headed Chrome window with "
+            "prefill only. Exits without waiting; the window and one tab per match stay open "
+            "for review. Never submits. Appends one row to data/runs.md and prints it. "
+            "If sign-in is needed, stops with notes 'login needed' (exit 2)."
+        ),
+    )
+    run_parser.add_argument("--family", metavar="NAME", help="role-family dir (see search --family list)")
+    run_parser.add_argument(
+        "--resume", metavar="NAME",
+        help="resume to attach (family, filename substring or .pdf); default: --family",
+    )
+    run_parser.add_argument("--resume-root", metavar="PATH", help=f"resume PDF root (default: $RESUME_ROOT or {DEFAULT_RESUME_ROOT})")
+    run_parser.add_argument("--location", default="Mountain View, CA", help="only 'Mountain View, CA' for now")
+    run_parser.add_argument("--pages", type=_positive_int, metavar="N", help="search pages (default: max_pages)")
+    run_parser.add_argument("--limit", type=_positive_int, metavar="N", help="max matches to open (default: max_prefill)")
+    run_parser.add_argument("--max-read", type=_positive_int, metavar="N", help="max postings read (default: max_read)")
+    run_parser.add_argument(
+        "--profile", default=str(_project_config_path("applicant.yaml")),
+        help="private applicant profile (defaults to config/applicant.yaml)",
+    )
     return parser
 
 
@@ -477,6 +1095,10 @@ def main(argv: Optional[list] = None) -> int:
             print(json.dumps(_inspect(args.url), ensure_ascii=False, sort_keys=True))
         elif args.command == "discover":
             print(_discover(args), end="")
+        elif args.command == "search":
+            print(_search(args)[0], end="")
+        elif args.command == "run":
+            return _run(args)
         else:
             return _open(args)
         return 0

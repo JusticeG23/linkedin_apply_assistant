@@ -1,0 +1,10 @@
+# Per-run guardrails (M4, GRD-1/GRD-3). Tracked; no personal data.
+# max_read: postings given a fit evaluation per run (search, discover --filter).
+#   Reading stops at this cap or when max_prefill matches are found, whichever first.
+# max_prefill: matches kept per run (search, discover --filter); also the most
+#   URLs one `open` call accepts.
+# max_pages: search result pages read by `search` (about 12 jobs each; 3 s apart).
+# CLI flags --max-read, --limit, --pages override these for one run.
+max_read: 50
+max_prefill: 10
+max_pages: 8

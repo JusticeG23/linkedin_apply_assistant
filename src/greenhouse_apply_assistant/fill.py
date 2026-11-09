@@ -34,9 +34,12 @@ _RESUME_CONTROL = "resume"
 
 def _single(page: Any, control_id: str) -> Optional[Any]:
     """Return the locator only when exactly one control has this ID."""
-    if not re.fullmatch(r"[\w-]+", control_id):
-        return None  # e.g. checkbox group names ending in []; see _boxes
-    locator = page.locator(f"#{control_id}")
+    if not control_id or '"' in control_id:
+        return None
+    # Numeric ids (Twilio's 75375) and react-select ids ending in [] (Figma's question_N[])
+    # are invalid as CSS #ids; use an attribute selector. Checkbox groups share the name, not the id; see _boxes.
+    selector = f"#{control_id}" if re.fullmatch(r"[A-Za-z_][\w-]*", control_id) else f'[id="{control_id}"]'
+    locator = page.locator(selector)
     return locator if locator.count() == 1 else None
 
 
@@ -60,6 +63,8 @@ def fill_profile(page: Any, profile: Mapping[str, Any]) -> Dict[str, str]:
     # Widget steps first so the batch readback below catches any side effects.
     statuses["phone_country"] = _phone_country(page, profile)
     statuses[_LOCATION_CONTROL] = _location(page, profile)
+    if statuses[_LOCATION_CONTROL] == "missing":
+        statuses.update(_country_state(page, profile))
     for control_id, profile_key in _PROFILE_CONTROLS.items():
         value = profile.get(profile_key)
         if not isinstance(value, str) or not value.strip():
@@ -93,10 +98,8 @@ def fill_profile(page: Any, profile: Mapping[str, Any]) -> Dict[str, str]:
                 f"observed-length {len(observed.get(control_id, ''))}",
                 file=sys.stderr,
             )
-    return {
-        control_id: statuses[control_id]
-        for control_id in ("first_name", "last_name", "email", "phone", "phone_country", _LOCATION_CONTROL)
-    }
+    order = ("first_name", "last_name", "email", "phone", "phone_country", _LOCATION_CONTROL)
+    return {**{k: statuses[k] for k in order}, **statuses}
 
 
 def _phone_country(page: Any, profile: Mapping[str, Any]) -> str:
@@ -188,6 +191,52 @@ def _location(page: Any, profile: Mapping[str, Any]) -> str:
         file=sys.stderr,
     )
     return "mismatch"
+
+
+_COUNTRY_LABEL = "Current country of residence"
+_STATE_LABEL = "State"
+
+
+def _labelled_combobox(page: Any, text: str) -> Tuple[Optional[Any], str]:
+    """Unique combobox whose visible label starts with ``text`` (label ``for`` = control id)."""
+    label = page.locator("label").filter(has_text=re.compile(rf"^\s*{re.escape(text)}\b"))
+    if label.count() != 1:
+        return None, ""
+    control_id = label.get_attribute("for") or ""
+    return _single(page, control_id), control_id
+
+
+def _country_state(page: Any, profile: Mapping[str, Any]) -> Dict[str, str]:
+    """Country then state comboboxes, for forms with no ``candidate-location`` (New Relic).
+
+    Each is picked from the profile ``country`` / ``state`` (exact option, else closest),
+    then read back. Skipped when the profile lacks the value or the control is already set.
+    """
+    statuses: Dict[str, str] = {}
+    for name, label, profile_key in (
+        ("country", _COUNTRY_LABEL, "country"),
+        ("state", _STATE_LABEL, "state"),
+    ):
+        value = profile.get(profile_key)
+        if not isinstance(value, str) or not value.strip():
+            statuses[name] = "skipped"
+            continue
+        locator, control_id = _labelled_combobox(page, label)
+        if locator is None:
+            statuses[name] = "missing"
+            continue
+        if _shown(page, control_id):
+            statuses[name] = "skipped"
+            continue
+        for attempt in range(_FILL_ATTEMPTS):
+            if attempt:
+                time.sleep(_RETRY_SECONDS)
+            _choose(page, locator, value.strip())
+            shown = _shown(page, control_id)
+            if shown and closest_option(value.strip(), shown) is not None:
+                break
+        statuses[name] = "ok" if shown and closest_option(value.strip(), shown) is not None else "mismatch"
+    return statuses
 
 
 def _location_state(page: Any, city: str) -> Tuple[bool, list]:
@@ -323,13 +372,32 @@ def _combobox_options(page: Any, control_id: str) -> list:
 
 
 def _has_content(page: Any, item: Planned, locator: Any) -> bool:
+    if item.kind == "checkbox":
+        return _read(page, item) == item.values
     if item.kind in ("select", "multi"):
         return bool(_read(page, item))
     return locator.input_value() != ""
 
 
+def _checkbox_wanted(item: Planned) -> bool:
+    """Single unlabelled checkbox: a ``Yes`` answer means checked."""
+    return item.values[0].strip().casefold() == "yes"
+
+
+def _write_checkbox(page: Any, item: Planned) -> None:
+    wanted = _checkbox_wanted(item)
+    boxes = _boxes(page, item.control)
+    for index in range(boxes.count()):
+        box = boxes.nth(index)
+        if box.is_checked() != wanted:
+            box.evaluate("e => e.click()")
+
+
 def _write(page: Any, item: Planned) -> None:
     locator = _single(page, item.control)
+    if item.kind == "checkbox":
+        _write_checkbox(page, item)
+        return
     if item.kind in ("text", "textarea"):
         locator.fill(item.values[0])
         return
@@ -393,6 +461,11 @@ _BOX_JS = """(e) => {
 
 
 def _read(page: Any, item: Planned) -> Tuple[str, ...]:
+    if item.kind == "checkbox":
+        boxes = _boxes(page, item.control)
+        checked = any(boxes.nth(i).is_checked() for i in range(boxes.count()))
+        # Readback matches the answer when the box state equals what the answer asks for.
+        return item.values if checked == _checkbox_wanted(item) else ()
     if item.kind in ("select", "multi"):
         boxes = _boxes(page, item.control)
         if boxes.count():

@@ -137,6 +137,9 @@ class FakeBrowser:
         self.playwright = playwright
         self.closed = False
 
+    def new_context(self):
+        return self
+
     def new_page(self):
         return FakePage(self.playwright.log, self.playwright.landed_url)
 
