@@ -7,7 +7,7 @@ the fit evaluator to a search result. Neither submits anything.
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .client import (
     FetchError,
@@ -17,6 +17,7 @@ from .client import (
     fetch_greenhouse_job,
     parse_job_url,
 )
+from .denylist import denied_by
 from .fit import FitResult, evaluate_greenhouse_fit
 
 
@@ -43,6 +44,10 @@ class FilterResult:
     matches: Tuple[Tuple[GreenhouseJob, str], ...]
     rejected: int
     rejection_reason_counts: Dict[str, int]
+    # "read" = postings given a fit evaluation (detail fetch when needed).
+    read: int = 0
+    # Why reading stopped: exhausted, max_read, or max_prefill (GRD-3).
+    stopped: str = "exhausted"
 
 
 def _positive_job_id(value: Any) -> Optional[int]:
@@ -194,6 +199,12 @@ def _judge(
         return None, FitResult(False, ("detail_unavailable",))
     payload = dict(detailed.payload)
     payload["company_name"] = search.company
+    # Search rows carry the listed locations; keep them beside the board's
+    # primary location so location.include sees both (e.g. "Remote, US" + "Mountain View, CA").
+    listed = _location_name(candidate.payload)
+    primary = _location_name(payload)
+    if listed and listed != primary:
+        payload["location"] = {"name": "; ".join(part for part in (primary, listed) if part)}
     candidate = GreenhouseJob(
         board_token=search.board_token,
         job_id=candidate.job_id,
@@ -202,6 +213,13 @@ def _judge(
         payload=payload,
     )
     return candidate, _evaluate(candidate, criteria, rules)
+
+
+def _location_name(payload: Mapping[str, Any]) -> Optional[str]:
+    location = payload.get("location")
+    if isinstance(location, Mapping):
+        location = location.get("name")
+    return _nonempty_text(location)
 
 
 def _fit_label(result: FitResult) -> str:
@@ -223,17 +241,49 @@ def filter_board(
     search: SearchResult,
     criteria: Mapping[str, Any],
     context_rules: Optional[Mapping[str, Any]] = None,
+    denylist: Sequence[str] = (),
+    max_read: Optional[int] = None,
+    max_matches: Optional[int] = None,
 ) -> FilterResult:
-    """Apply fit criteria to each searched job; return matches and reason counts."""
+    """Apply fit criteria to each searched job; return matches and reason counts.
+
+    Stops early once ``max_read`` postings were read or ``max_matches`` matches
+    were found (checked before reading the next posting).
+    """
     rules = {} if context_rules is None else context_rules
     if not isinstance(criteria, Mapping) or not isinstance(rules, Mapping):
         raise DiscoveryError("invalid_fit_configuration")
+
+    denied = denied_by(search.company, denylist)
+    if denied is not None:
+        # Whole board belongs to one company: refuse it without fetching details.
+        return FilterResult(
+            matches=(),
+            rejected=len(search.candidates),
+            rejection_reason_counts={"company_denylisted": len(search.candidates)},
+        )
+    if not (search.company or "").strip():
+        # Fail closed: no company name means the denylist cannot be checked.
+        return FilterResult(
+            matches=(),
+            rejected=len(search.candidates),
+            rejection_reason_counts={"company_missing": len(search.candidates)},
+        )
 
     company_rejection_active = _company_rejection_active(criteria)
     matches: List[Tuple[GreenhouseJob, str]] = []
     reason_counts: Counter[str] = Counter()
     rejected = 0
+    read = 0
+    stopped = "exhausted"
     for candidate in search.candidates:
+        if max_matches is not None and len(matches) >= max_matches:
+            stopped = "max_prefill"
+            break
+        if max_read is not None and read >= max_read:
+            stopped = "max_read"
+            break
+        read += 1
         job, result = _judge(search, candidate, criteria, rules)
         if job is None:
             reasons: Tuple[str, ...] = ("detail_unavailable",)
@@ -253,4 +303,6 @@ def filter_board(
         matches=tuple(matches),
         rejected=rejected,
         rejection_reason_counts=dict(sorted(reason_counts.items())),
+        read=read,
+        stopped=stopped,
     )

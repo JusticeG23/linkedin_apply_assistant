@@ -18,7 +18,7 @@ _LEGACY_FIT_MAPPINGS = {
     "allowed_locations": ("location", "include"),
     "reject_role_terms": ("title", "exclude"),
 }
-_SCORE_ONLY_FIELDS = {"allowed_role_terms", "preferred_company_terms"}
+_SCORE_ONLY_FIELDS = {"preferred_company_terms"}
 _CONTENT_FIELDS = {"max_required_yoe", "hard_gap_terms", "target_min_base"}
 _DEFAULT_CONTENT_CRITERIA = {"max_required_yoe": 5, "target_min_base": 200000}
 
@@ -93,6 +93,12 @@ def adapt_criteria(criteria: Mapping[str, Any]) -> AdaptedCriteria:
             legacy[str(key)] = _term_sequence(value, str(key))
             unsupported.append(str(key))
             blocking.append(str(key))
+            continue
+
+        if key == "allowed_role_terms":
+            # D-029: title must contain one of these (role gate, not score).
+            if not _is_inactive(value):
+                legacy[str(key)] = _term_sequence(value, str(key))
             continue
 
         if key in _SCORE_ONLY_FIELDS:
@@ -251,6 +257,18 @@ def evaluate_greenhouse_fit(
     native_result = evaluate_job_fit(job, native_checks)
     reasons.extend(native_result.reasons)
     failed |= not native_result.passed
+
+    # D-029 role gate: title must contain an allowed role term (normalized substring).
+    allowed_roles = legacy.get("allowed_role_terms", ())
+    if allowed_roles:
+        if values["title"] is None:
+            reasons.append("metadata_missing:role.include")
+            failed = True
+        elif _contains_role_term(values["title"], allowed_roles):
+            reasons.append("criteria_matched:role.include")
+        else:
+            reasons.append("criteria_unmatched:role.include")
+            failed = True
 
     # Legacy role rejection considered both title and company text.
     role_terms = legacy.get("reject_role_terms", ())
@@ -464,6 +482,16 @@ def _content_text(payload: Any) -> Optional[str]:
 def _contains_any(text: str, terms: Sequence[str]) -> bool:
     folded = text.casefold()
     return any(term.casefold() in folded for term in terms)
+
+
+def _role_key(text: str) -> str:
+    """Casefold; punctuation and '_' become spaces ("Front-End" == "front end")."""
+    return " ".join(re.sub(r"[\W_]+", " ", text.casefold()).split())
+
+
+def _contains_role_term(title: str, terms: Sequence[str]) -> bool:
+    folded = _role_key(title)
+    return any(_role_key(term) in folded for term in terms if _role_key(term))
 
 
 def _required_min_yoe(text: str) -> Optional[int]:

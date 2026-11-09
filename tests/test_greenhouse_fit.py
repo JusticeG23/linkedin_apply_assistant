@@ -123,7 +123,7 @@ def test_legacy_criteria_adapter_maps_only_safe_location_and_role_rejections():
         "location": {"include": ["Remote"], "exclude": []},
         "title": {"include": [], "exclude": ["Intern"]},
     }
-    assert adapted.unsupported == ("allowed_role_terms",)
+    assert adapted.unsupported == ()
     assert adapted.blocking_unsupported == ()
 
 
