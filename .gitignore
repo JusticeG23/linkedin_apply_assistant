@@ -8,3 +8,5 @@ data/
 config/applicant.yaml
 config/short_answers.yaml
 config/answers.md
+config/short_form_answers.md
+.DS_Store
