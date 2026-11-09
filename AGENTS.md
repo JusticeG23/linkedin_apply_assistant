@@ -10,10 +10,9 @@ prefer simple and lean over robust.
 
 ## Project constraints
 
-- Never click submit or call the Greenhouse application `POST` endpoint.
+- Submit policy (D-040, Owner: Decision Owner): never click submit or call the Greenhouse application `POST` endpoint unless ALL submit-gate conditions in D-040 pass (every answer from the answer bank or DO-confirmed rows, no agent-generated answers; required-empty 0, fit and denylist pass, per-run cap, first 3 submissions approved by Decision Owner). Submit is not implemented yet; until it is, never submit.
 - Greenhouse-only. Hosted-board URLs; `my.greenhouse.io/jobs/{board}/{id}` is
   normalized to `job-boards.greenhouse.io`.
-- Unknown facts are never guessed; leave them blank for the human.
 - PII: sharing normal profile facts with an LLM is fine (name, email, city,
   employer, etc.). Never send street address, SSN/government IDs, payment card
   or bank details, passwords, or similar. Keep `config/applicant.yaml` out of Git.
