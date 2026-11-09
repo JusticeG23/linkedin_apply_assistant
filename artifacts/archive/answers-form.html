@@ -1,0 +1,236 @@
+<!-- Disposition: temporary answers form (R1 era); archived, not deleted. No promotion needed. -->
+<!doctype html>
+<html data-theme="luxury" data-lavish-annotate="off">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RUN-1 open questions (Decision Owner)</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.5.19/daisyui.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.5.19/themes.css">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.2.4/dist/index.global.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  :where(.grid, .flex, .layout-grid, .layout-flex) > * { min-width: 0; }
+  :where(p, h1, h2, h3, h4, h5, h6, li, dd, blockquote, figcaption, td, th, .badge, .label) { overflow-wrap: anywhere; }
+  code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body class="min-h-screen bg-base-200 text-base-content">
+<main class="mx-auto max-w-4xl p-4 lg:p-8 space-y-6">
+
+  <header class="space-y-2">
+    <h1 class="text-3xl font-bold">Open questions from RUN-1</h1>
+    <p class="text-sm opacity-80">
+      Pick one option per question, or choose <strong>Skip - let worker propose</strong>. Skipped items are left alone.
+      Nothing here is submitted to Greenhouse. When done, press <strong>Queue answers</strong>, then <strong>Send to Agent</strong>.
+    </p>
+    <p class="text-sm opacity-70">Source: <code>artifacts/run-1-gaps.md</code> "Needs answers"; keys and options from <code>data/unknowns.md</code>.</p>
+  </header>
+
+  <form id="answers" class="space-y-6" onsubmit="event.preventDefault(); submitAnswers(this);">
+
+    <section class="space-y-4">
+      <h2 class="text-xl font-semibold">A. Required-empty questions (13)</h2>
+
+      <h3 class="text-lg font-semibold opacity-80">Purestorage - Consulting Field Solutions Architect (2)</h3>
+
+      <fieldset class="card card-border bg-base-100" data-q="q1" data-key="have you previously worked for pure storage">
+        <div class="card-body gap-2">
+          <legend class="card-title text-base">Q1. Have you previously worked for Pure Storage? <span class="badge badge-error badge-soft badge-sm">required, select</span></legend>
+          <p class="text-xs opacity-70">Key: <code>have you previously worked for pure storage</code>. Suggested: <strong>No</strong> (from <code>config/answers.md</code>, derived, unconfirmed).</p>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q1" value="No"> No</label>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q1" value="Yes"> Yes</label>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q1" value="Current Contractor"> Current Contractor</label>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q1" value="Former Contractor"> Former Contractor</label>
+          <label class="label cursor-pointer justify-start gap-2 opacity-70"><input type="radio" class="radio radio-sm" name="q1" value="__skip__" checked> Skip - let worker propose</label>
+        </div>
+      </fieldset>
+
+      <fieldset class="card card-border bg-base-100" data-q="q2" data-key="does the deemed export rule affect your employment by pure">
+        <div class="card-body gap-2">
+          <legend class="card-title text-base">Q2. Does the deemed export rule affect your employment by Pure? <span class="badge badge-error badge-soft badge-sm">required, select</span></legend>
+          <p class="text-xs opacity-70">Key: <code>does the deemed export rule affect your employment by pure</code>. Suggested: <strong>No</strong> (from <code>config/answers.md</code>, derived, unconfirmed).</p>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q2" value="No"> No</label>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q2" value="Yes"> Yes</label>
+          <label class="label cursor-pointer justify-start gap-2 opacity-70"><input type="radio" class="radio radio-sm" name="q2" value="__skip__" checked> Skip - let worker propose</label>
+        </div>
+      </fieldset>
+
+      <h3 class="text-lg font-semibold opacity-80">New Relic - Desktop Support Technician (11)</h3>
+
+      <fieldset class="card card-border bg-base-100" data-q="q3" data-key="preferred first name" data-type="text">
+        <div class="card-body gap-2">
+          <legend class="card-title text-base">Q3. Preferred First Name <span class="badge badge-error badge-soft badge-sm">required, text</span></legend>
+          <p class="text-xs opacity-70">Key: <code>preferred first name</code>. Type the name, or skip.</p>
+          <input type="text" class="input input-bordered w-full" name="q3_text" placeholder="Preferred first name">
+          <label class="label cursor-pointer justify-start gap-2 opacity-70"><input type="radio" class="radio radio-sm" name="q3" value="__skip__" checked> Skip - let worker propose</label>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q3" value="__text__"> Use typed value above</label>
+        </div>
+      </fieldset>
+
+      <fieldset class="card card-border bg-base-100" data-q="q4" data-key="have you ever been employed by new relic">
+        <div class="card-body gap-2">
+          <legend class="card-title text-base">Q4. Have you ever been employed by New Relic? <span class="badge badge-error badge-soft badge-sm">required, select</span></legend>
+          <p class="text-xs opacity-70">Key: <code>have you ever been employed by new relic</code>.</p>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q4" value="No"> No</label>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q4" value="Yes"> Yes</label>
+          <label class="label cursor-pointer justify-start gap-2 opacity-70"><input type="radio" class="radio radio-sm" name="q4" value="__skip__" checked> Skip - let worker propose</label>
+        </div>
+      </fieldset>
+
+      <fieldset class="card card-border bg-base-100" data-q="q5" data-key="are you currently working at new relic">
+        <div class="card-body gap-2">
+          <legend class="card-title text-base">Q5. Are you currently working at New Relic? <span class="badge badge-error badge-soft badge-sm">required, select</span></legend>
+          <p class="text-xs opacity-70">Key: <code>are you currently working at new relic</code>.</p>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q5" value="No"> No</label>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q5" value="Yes"> Yes</label>
+          <label class="label cursor-pointer justify-start gap-2 opacity-70"><input type="radio" class="radio radio-sm" name="q5" value="__skip__" checked> Skip - let worker propose</label>
+        </div>
+      </fieldset>
+
+      <fieldset class="card card-border bg-base-100" data-q="q6" data-key="are you now authorized to work for new relic in the country where this position is located">
+        <div class="card-body gap-2">
+          <legend class="card-title text-base">Q6. Are you now authorized to work for New Relic in the country where this position is located? <span class="badge badge-error badge-soft badge-sm">required, select</span></legend>
+          <p class="text-xs opacity-70">Key: <code>are you now authorized to work for new relic in the country where this position is located</code>. Suggested: <strong>Yes</strong> (profile <code>work_authorized_us: true</code>).</p>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q6" value="Yes"> Yes</label>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q6" value="No"> No</label>
+          <label class="label cursor-pointer justify-start gap-2 opacity-70"><input type="radio" class="radio radio-sm" name="q6" value="__skip__" checked> Skip - let worker propose</label>
+        </div>
+      </fieldset>
+
+      <fieldset class="card card-border bg-base-100" data-q="q7" data-key="do you now or will you in the future require sponsorship for or assistance with an employment visa, authorization, or permit to work for or continue to work for new relic in this role (e.g. u.s. f-1, h-1b, tn, e-3, or other non-immigrant visa category">
+        <div class="card-body gap-2">
+          <legend class="card-title text-base">Q7. Do you now or will you in the future require sponsorship for or assistance with an employment visa, authorization, or permit to work for New Relic in this role? <span class="badge badge-error badge-soft badge-sm">required, select</span></legend>
+          <p class="text-xs opacity-70">Key: <code>do you now or will you in the future require sponsorship ... (e.g. u.s. f-1, h-1b, tn, e-3, or other non-immigrant visa category</code>. Suggested: <strong>No</strong> (profile <code>needs_sponsorship: false</code>).</p>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q7" value="No"> No</label>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q7" value="Yes"> Yes</label>
+          <label class="label cursor-pointer justify-start gap-2 opacity-70"><input type="radio" class="radio radio-sm" name="q7" value="__skip__" checked> Skip - let worker propose</label>
+        </div>
+      </fieldset>
+
+      <fieldset class="card card-border bg-base-100" data-q="q8" data-key="i agree to the processing of my personal data in accordance with new relic's applicant privacy policy">
+        <div class="card-body gap-2">
+          <legend class="card-title text-base">Q8. I agree to the processing of my personal data in accordance with New Relic's Applicant Privacy Policy. <span class="badge badge-error badge-soft badge-sm">required, select</span></legend>
+          <p class="text-xs opacity-70">Key: <code>i agree to the processing of my personal data in accordance with new relic's applicant privacy policy</code>. Only option on form: "Yes". No bank row yet.</p>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q8" value="Yes"> Yes</label>
+          <label class="label cursor-pointer justify-start gap-2 opacity-70"><input type="radio" class="radio radio-sm" name="q8" value="__skip__" checked> Skip - let worker propose</label>
+        </div>
+      </fieldset>
+
+      <fieldset class="card card-border bg-base-100" data-q="q9" data-key="do you have 5+ years of experience supporting mac hardware">
+        <div class="card-body gap-2">
+          <legend class="card-title text-base">Q9. Do you have 5+ years of experience supporting Mac hardware? <span class="badge badge-error badge-soft badge-sm">required, select, job-specific</span></legend>
+          <p class="text-xs opacity-70">Key: <code>do you have 5+ years of experience supporting mac hardware</code>.</p>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q9" value="Yes"> Yes</label>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q9" value="No"> No</label>
+          <label class="label cursor-pointer justify-start gap-2 opacity-70"><input type="radio" class="radio radio-sm" name="q9" value="__skip__" checked> Skip - let worker propose</label>
+        </div>
+      </fieldset>
+
+      <fieldset class="card card-border bg-base-100" data-q="q10" data-key="do you have deep expertise with saas applications (eg. google workspace, okta, slack, jsm">
+        <div class="card-body gap-2">
+          <legend class="card-title text-base">Q10. Do you have deep expertise with SaaS applications (eg. Google Workspace, Okta, Slack, JSM)? <span class="badge badge-error badge-soft badge-sm">required, select, job-specific</span></legend>
+          <p class="text-xs opacity-70">Key: <code>do you have deep expertise with saas applications (eg. google workspace, okta, slack, jsm</code>.</p>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q10" value="Yes"> Yes</label>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q10" value="No"> No</label>
+          <label class="label cursor-pointer justify-start gap-2 opacity-70"><input type="radio" class="radio radio-sm" name="q10" value="__skip__" checked> Skip - let worker propose</label>
+        </div>
+      </fieldset>
+
+      <fieldset class="card card-border bg-base-100" data-q="q11" data-key="do you have familiarity with generative copilot platforms (moveworks">
+        <div class="card-body gap-2">
+          <legend class="card-title text-base">Q11. Do you have familiarity with generative copilot platforms (Moveworks)? <span class="badge badge-error badge-soft badge-sm">required, select, job-specific</span></legend>
+          <p class="text-xs opacity-70">Key: <code>do you have familiarity with generative copilot platforms (moveworks</code>.</p>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q11" value="Yes"> Yes</label>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q11" value="No"> No</label>
+          <label class="label cursor-pointer justify-start gap-2 opacity-70"><input type="radio" class="radio radio-sm" name="q11" value="__skip__" checked> Skip - let worker propose</label>
+        </div>
+      </fieldset>
+
+      <fieldset class="card card-border bg-base-100" data-q="q12" data-key="do you live in the bay area or would you relocate">
+        <div class="card-body gap-2">
+          <legend class="card-title text-base">Q12. Do you live in the Bay area or would you relocate? <span class="badge badge-error badge-soft badge-sm">required, select</span></legend>
+          <p class="text-xs opacity-70">Key: <code>do you live in the bay area or would you relocate</code>. Profile location fact is Bay-area-adjacent; Decision Owner call.</p>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q12" value="Yes"> Yes</label>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="q12" value="No"> No</label>
+          <label class="label cursor-pointer justify-start gap-2 opacity-70"><input type="radio" class="radio radio-sm" name="q12" value="__skip__" checked> Skip - let worker propose</label>
+        </div>
+      </fieldset>
+
+      <fieldset class="card card-border bg-base-100" data-q="q13" data-key="how did you hear about this opportunity">
+        <div class="card-body gap-2">
+          <legend class="card-title text-base">Q13. How did you hear about this opportunity? <span class="badge badge-error badge-soft badge-sm">required, select</span></legend>
+          <p class="text-xs opacity-70">Key: <code>how did you hear about this opportunity</code>. Bank has <code>how did you hear about this job</code> = "LinkedIn" (different wording). Suggested: <strong>LinkedIn (Job Posting)</strong>, closest to bank value.</p>
+          <select class="select select-bordered w-full" name="q13">
+            <option value="__skip__" selected>Skip - let worker propose</option>
+            <option>Blind App</option><option>Built In</option><option>Campus Event</option><option>Customer</option><option>Event (Non-Campus)</option><option>Girls Who Code</option><option>GitHub</option><option>Glassdoor</option><option>Indeed</option><option>Instahyre</option><option>LinkedIn (New Relic Page)</option><option>LinkedIn (Job Posting)</option><option>Naukri</option><option>New Relic Careers Page</option><option>New Relic Employee (Referral)</option><option>New Relic Recruiter</option><option>Out in Tech</option><option>Product User</option><option>RenderATL</option><option>RepVue</option><option>WomenTech Network</option><option>Other</option>
+          </select>
+        </div>
+      </fieldset>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-xl font-semibold">B. R1 - should role terms gate <code>discover --filter</code>?</h2>
+      <fieldset class="card card-border bg-base-100" data-q="r1">
+        <div class="card-body gap-2">
+          <legend class="card-title text-base">R1. Role terms gate <code>--filter</code>?</legend>
+          <p class="text-sm">Context: <code>--filter</code> currently loosened for pipeline testing; 53 Verkada matches include sales, legal, marketing. <code>config/criteria.yaml</code> has <code>allowed_role_terms</code> (software engineer, sde, backend, infrastructure, reliability, sre, data engineer, data platform, platform engineer, distributed systems, full stack) and <code>reject_role_terms</code> (frontend, mobile, ML, data scientist, PM, eng manager, ...). Unblocks SRCH-1 (per-role-family presets).</p>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="r1" value="yes"> Yes - role terms gate <code>--filter</code></label>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="r1" value="no"> No - fit criteria only, no role-term gate</label>
+          <label class="label cursor-pointer justify-start gap-2"><input type="radio" class="radio radio-sm" name="r1" value="named"> Only for named role families (list in note)</label>
+          <label class="label cursor-pointer justify-start gap-2 opacity-70"><input type="radio" class="radio radio-sm" name="r1" value="__skip__" checked> Skip - let worker propose</label>
+          <textarea class="textarea textarea-bordered w-full" name="r1_note" rows="2" placeholder="Optional: named role families, if 'only for named'"></textarea>
+        </div>
+      </fieldset>
+    </section>
+
+    <div class="card bg-base-100 card-border sticky bottom-2">
+      <div class="card-body flex-row flex-wrap items-center justify-between gap-3">
+        <p class="text-sm opacity-80">Skipped questions stay open for the worker. Press Queue, then Send to Agent in the Lavish panel.</p>
+        <button type="submit" class="btn btn-primary">Queue answers</button>
+      </div>
+    </div>
+  </form>
+</main>
+
+<script>
+  function submitAnswers(form) {
+    const answers = [];
+    const skipped = [];
+    for (const q of form.querySelectorAll('[data-q]')) {
+      const id = q.getAttribute('data-q');
+      if (id === 'r1') continue;
+      const key = q.getAttribute('data-key');
+      const label = q.querySelector('legend').textContent.trim();
+      const checked = q.querySelector('input[type=radio]:checked');
+      let value = null;
+      if (q.getAttribute('data-type') === 'text') {
+        if (checked && checked.value === '__text__') value = q.querySelector('input[type=text]').value.trim() || null;
+      } else {
+        const sel = q.querySelector('select');
+        if (sel) value = sel.value === '__skip__' ? null : sel.value;
+        else if (checked && checked.value !== '__skip__') value = checked.value;
+      }
+      if (value) answers.push({ key, label, answer: value });
+      else skipped.push(key);
+    }
+    const r1 = form.querySelector('input[name=r1]:checked');
+    const r1Value = r1 && r1.value !== '__skip__' ? r1.value : null;
+    const r1Note = form.querySelector('textarea[name=r1_note]').value.trim();
+    const r1Answer = r1Value ? { decision: 'R1', answer: r1Value, note: r1Note || null } : null;
+    const parts = [];
+    if (answers.length) parts.push(answers.length + ' open-question answers');
+    if (r1Answer) parts.push('R1 = ' + r1Value);
+    const text = 'Decision Owner answers from artifacts/answers-form.html: ' + (parts.join('; ') || 'nothing selected') +
+      '. Skipped items: let worker propose (do nothing for skipped).';
+    if (!answers.length && !r1Answer) return;
+    window.lavish.queuePrompt(text, {
+      tag: 'answers',
+      text: parts.join('; ') || 'Nothing selected',
+      element: form,
+      data: { answers, skipped, r1: r1Answer }
+    });
+  }
+</script>
+</body>
+</html>
