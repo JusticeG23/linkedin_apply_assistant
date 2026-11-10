@@ -286,7 +286,7 @@ def fill_answers(page: Any, planned: Sequence[Planned]) -> Dict[str, str]:
             _write(page, item)
     for item in todo:
         ok = _matches(item, _read(page, item))
-        statuses[item.key] = ("ok~" if item.approx else "ok") if ok else "mismatch"
+        statuses[item.key] = ("ok~bank" if item.fuzzy else "ok~" if item.approx else "ok") if ok else "mismatch"
     return statuses
 
 

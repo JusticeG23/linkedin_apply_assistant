@@ -34,6 +34,8 @@ _UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 _MIN_SCORE = 60
 _KEY_MIN_SCORE = 90  # bank key vs question label (token_set_ratio)
 _KEY_MARGIN = 5  # best fuzzy key must beat the runner-up by this much
+_FUZZY_COVER = 0.5  # fuzzy key: shared tokens >= this share of BOTH question and key tokens
+_FUZZY_LEN = 1.5  # fuzzy key: at most this many times the question's token count
 # Equivalent "no answer / decline" option wordings (normalized).
 _DECLINE = frozenset(
     {
@@ -66,6 +68,15 @@ _ALIASES = {
     "current employer": "who is your current (or most recent) employer",
     "current title": "what is your current (or most recent) title",
     "current job title": "what is your current (or most recent) title",
+    # Two-word location labels are never fuzzy (len < 3 gate); map them explicitly.
+    "current location": "your location",
+    "location": "your location",
+    "location (city": "your location",
+    "where are you located": "your location",
+    "where are you currently located": "your location",
+    # Fuzzy matches to "country" were refused by the token-coverage gate; map the wording.
+    "current country of residence": "country",
+    "country of residence": "country",
 }
 _US_STATES = {
     ab: name
@@ -106,6 +117,7 @@ class Planned:
     kind: str
     values: Tuple[str, ...]
     approx: bool = False  # True when a value is the closest option, not an exact match
+    fuzzy: bool = False  # True when the bank key matched fuzzily (not exact/alias); reported ok~bank
 
 
 def normalize_key(label: str) -> str:
@@ -130,14 +142,31 @@ def closest_option(answer: str, options: Sequence[str]) -> Optional[str]:
     return label if label is not None and score >= _MIN_SCORE else None
 
 
+def _fuzzy_cover(question: str, bank: str) -> bool:
+    """Symmetric token coverage for a fuzzy key (D-020/D-045 safety).
+
+    token_set_ratio scores 100 when one side is a subset of the other, so a generic
+    question ("are you willing to relocate") matched a long key carrying office- or
+    company-specific words. Require the shared tokens to cover at least _FUZZY_COVER of
+    both sides, and cap the key's length relative to the question.
+    """
+    q = set(re.findall(r"[a-z0-9]+", question.lower()))
+    k = set(re.findall(r"[a-z0-9]+", bank.lower()))
+    if not q or not k or len(k) > _FUZZY_LEN * len(q):
+        return False
+    shared = len(q & k)
+    return shared >= _FUZZY_COVER * len(q) and shared >= _FUZZY_COVER * len(k)
+
+
 def bank_key(key: str, layer: Mapping[str, str], strict: bool = False) -> Optional[str]:
     """Layer key for a normalized question label: exact, alias, else one clear fuzzy match.
 
     Fuzzy: token_set_ratio >= _KEY_MIN_SCORE over keys with a non-empty answer; rank by
     plain ratio. Keys within _KEY_MARGIN of the best must share its answer, else no
     match (fail closed). Labels under 3 words are never fuzzy (``State`` would match
-    any longer key containing it). ``strict`` uses plain ratio instead of token_set, so
-    ``Why do you want to join xAI?`` does not match a ``... Figma?`` header.
+    any longer key containing it). Fuzzy keys also need ``_fuzzy_cover``. ``strict`` uses
+    plain ratio instead of token_set, so ``Why do you want to join xAI?`` does not match
+    a ``... Figma?`` header. Exact and alias hits are unchanged.
     """
     if layer.get(key):
         return key
@@ -147,7 +176,7 @@ def bank_key(key: str, layer: Mapping[str, str], strict: bool = False) -> Option
     if fuzz is None or any(term in key for term in _NO_FUZZY) or len(key.split()) < 3:
         return None
     scorer = fuzz.ratio if strict else fuzz.token_set_ratio
-    hits = [k for k in layer if layer[k] and scorer(key, k) >= _KEY_MIN_SCORE]
+    hits = [k for k in layer if layer[k] and scorer(key, k) >= _KEY_MIN_SCORE and _fuzzy_cover(key, k)]
     ranked = sorted(((fuzz.ratio(key, k), k) for k in hits), reverse=True)
     if not ranked:
         return None

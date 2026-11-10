@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import yaml
 
 from .answers import (
+    _ALIASES,
     Planned,
     Question,
     bank_key,
@@ -229,7 +230,7 @@ def _inspect(url: str) -> Dict[str, Any]:
     _write_unknowns(job.job_url, unknown)
     print(
         f"unknowns: {UNKNOWNS_PATH} ({len(questions)} questions, "
-        f"{len(answered)} answered, {len(unknown)} unknown)",
+        f"{len(answered)} answered, {sum(p.fuzzy for p in answered)} via fuzzy bank, {len(unknown)} unknown)",
         file=sys.stderr,
     )
     return {
@@ -391,7 +392,8 @@ def _plan(
             tried = True
             planned, _ = plan_answers([question], {question.key: layer[key]})
             if planned and _selectable(planned[0], question):
-                found = planned[0]
+                fuzzy = key not in (question.key, _ALIASES.get(question.key))
+                found = replace(planned[0], fuzzy=fuzzy)
                 break
         if found is None and question.kind in ("text", "textarea"):
             key = bank_key(question.key, free, strict=True)
