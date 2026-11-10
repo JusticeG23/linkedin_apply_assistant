@@ -29,6 +29,8 @@ It searches the family's keywords, opens the matches in a headed Chrome window, 
 
 Left-open windows: `run` starts its own Chrome (not the search profile) with a fresh user-data-dir per run under `~/.config/greenhouse-assistant/review-windows/`, and a debugging port on 127.0.0.1 only. So a window left open never blocks `search`, and each run gets its own window. Review the tabs, submit by hand if you choose, then close the window. Quit it with Cmd-Q or close it normally; afterwards `rm -rf ~/.config/greenhouse-assistant/review-windows/*` to clear the old profiles (optional; they hold no credentials).
 
+Refill the open window: after you answer unknowns (see Unknown answers), run `.venv/bin/greenhouse-assistant refill`. It attaches to the window the last `run` left open (recorded in `data/review-window.json`, git-ignored, overwritten each run), fills each job's existing tab with the current answers, and fills only empty fields so anything you typed stays. It does not reopen tabs (a tab you closed is skipped and reported), rewrites that job's rows in `data/unknowns.md`, prints `required-empty` and `unanswered` per job, and leaves the window open. If the window is gone it exits 2 and says so; then run `run` again or `open URL`. `refill --resume CHOICE` overrides the resume for every tab. Never submits.
+
 Option B, step by step:
 
 ```sh
