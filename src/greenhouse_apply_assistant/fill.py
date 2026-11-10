@@ -61,7 +61,11 @@ def fill_profile(page: Any, profile: Mapping[str, Any]) -> Dict[str, str]:
     statuses: Dict[str, str] = {}
     expected: Dict[str, str] = {}
     # Widget steps first so the batch readback below catches any side effects.
-    statuses["phone_country"] = _phone_country(page, profile)
+    phone = _single(page, "phone")
+    # A typed phone number means the owner set the country too; do not reset it.
+    statuses["phone_country"] = (
+        "skipped" if phone is not None and phone.input_value() else _phone_country(page, profile)
+    )
     statuses[_LOCATION_CONTROL] = _location(page, profile)
     if statuses[_LOCATION_CONTROL] == "missing":
         statuses.update(_country_state(page, profile))
@@ -373,7 +377,8 @@ def _combobox_options(page: Any, control_id: str) -> list:
 
 def _has_content(page: Any, item: Planned, locator: Any) -> bool:
     if item.kind == "checkbox":
-        return _read(page, item) == item.values
+        boxes = _boxes(page, item.control)
+        return any(boxes.nth(i).is_checked() for i in range(boxes.count()))
     if item.kind in ("select", "multi"):
         return bool(_read(page, item))
     return locator.input_value() != ""
@@ -413,13 +418,23 @@ def _write(page: Any, item: Planned) -> None:
 def _choose(page: Any, locator: Any, value: str) -> None:
     """Open the combobox and pick ``value``; typed search when it is not shown.
 
-    An exact visible option wins. Otherwise type the answer (then its first two
-    words), wait for results, and click the closest visible option (fuzzy, >= 60).
+    An exact visible option wins. Then the unfiltered menu: the closest option by
+    ``closest_option`` (same matching as the readback, so decline synonyms match).
+    Otherwise type the answer (then its first two words), wait for results, and click
+    the closest visible option.
     """
     locator.click()
     if _pick(page, value):
         return
     options = page.locator('[class*="select__option"]')
+    try:
+        options.first.wait_for(state="visible", timeout=1500)
+        listed = [" ".join(t.split()) for t in options.all_text_contents() if t.strip()]
+    except Exception:
+        listed = []
+    label = closest_option(value, listed) if listed else None
+    if label is not None and _pick(page, label):
+        return
     for typed in (value, " ".join(value.split()[:2])):
         locator.fill(typed)
         try:
@@ -514,9 +529,13 @@ def upload_resume(page: Any, pdf_path: Path) -> str:
     so confirm by either the input's basename or the visible filename, polling
     briefly. Failure reasons go to stderr; they may hold local paths (D-019).
     """
+    if page.locator(".file-upload__filename").count() > 0:
+        return "skipped"  # already uploaded (by the owner or an earlier run)
     locator = _single(page, _RESUME_CONTROL)
     if locator is None:
         return "missing"
+    if locator.input_value():
+        return "skipped"
     name = pdf_path.name
     try:
         locator.set_input_files(str(pdf_path))
