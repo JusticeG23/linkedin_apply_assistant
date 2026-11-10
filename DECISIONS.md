@@ -1108,3 +1108,28 @@ Open for Decision Owner: resume text may hold a street address or phone. Project
 **Revisit when:** The queue grows past one review page; a promoted key misses a live form; or DO changes the skip rules.
 
 **Amendment (2026-11-09T20:50:33Z, Owner: Decision Owner):** Loop rule in `config/worker-loop.md` sections 1 step 4 and 3: before guessing any textarea/free-response question, match it by meaning against `### Q:` headers in `config/short_form_answers.md`; use a match (company/title swapped) and fall back to a `low` proposal only when none matches. Section 8 note: `run` only prefills, so its unanswered rows need the loop before review.
+
+## D-048: Refill of open review windows; max_prefill 5; bank-key fuzzy match; test-mode impersonation
+
+**Status:** Active.
+
+**Timestamp:** 2026-11-09T21:14:43Z
+
+**Owner:** Decision Owner (user).
+
+**Context:** Loop iteration 1 test run (2026-11-09). Review windows were not refilled after answers were banked. `max_prefill` drifted to 10 in the config. Live labels missed bank keys (synonyms, decline wording). The Coordinator answered Lavish review questions in the DO's place for loop iterations 1..N.
+
+**Decision:**
+- (a) `refill` command and `data/review-window.json`: answers saved after a run are filled into the still-open window's tabs (see README and `config/worker-loop.md` section 8). Implemented (loop iterations 1/2).
+- (b) `max_prefill` restored to 5 (was 10 by drift; D-033; verified `config/guardrails.yaml`). `run --limit N` overrides the cap for one run.
+- (c) Fuzzy bank-key matching (`answers.py` `bank_key`) and decline synonyms (`answers.py` `_DECLINE`) approved by DO.
+- (d) `config/short_form_answers.md` becomes a code answer layer for free-response questions (implemented: `cli._plan` free layer, text/textarea only, strict key match; verified loop iteration 2).
+- (e) Test-mode impersonation: for loop iterations 1..N the Coordinator answered Lavish questions in the DO's place. Every row banked that way has source `impersonated` in `config/answers.md`. These rows are unreviewed. They MUST NOT count as DO-confirmed for the D-045 submit gate.
+
+**Rationale:** Refill lets a later `run` finish open tabs without reopening them. Fuzzy matching and decline synonyms cut required-field misses. Impersonation kept the loop testable without blocking on DO time.
+
+**Tradeoffs:** Impersonated bank rows can carry wrong answers. Coordinator judgment replaced DO judgment for consent, job-specific, and education-date rows.
+
+**Revisit when:** DO reviews the `impersonated` rows and purges or confirms them (then change their source); or submit is built (D-040/D-045 gate must then exclude `impersonated` rows).
+
+**Iteration 2 (2026-11-09, worker):** added aliases `linkedin url` -> `linkedin profile url` and EarnIn immigration label -> `will you now or in the future require sponsorship for employment visa status`; refill drops unknown rows the live form already holds. Refill: itD unanswered 5->4 (linkedin url filled); EarnIn 8335327 required-empty 2->1 (immigration select shows No via CDP); Box required-empty 1->1 (PII city/zip row left open). Submit not clicked; window left open.
