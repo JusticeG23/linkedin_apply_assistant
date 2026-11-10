@@ -36,6 +36,7 @@ from .answers import (
     load_short_form,
     page_question,
     plan_answers,
+    profile_address,
 )
 from .client import InvalidJobUrlError, JobUrl, fetch_greenhouse_job, parse_job_url
 from .denylist import denied_by, load_denylist
@@ -221,7 +222,8 @@ def _question_counts(job: Any) -> Dict[str, int]:
 def _inspect(url: str) -> Dict[str, Any]:
     job = fetch_greenhouse_job(url)
     questions = custom_questions(job.payload)
-    answered, unknown = _plan(questions, _answer_layers(job.job_url), _free_answers())
+    profile = _load_yaml_mapping(_project_config_path("applicant.yaml"), "profile")
+    answered, unknown = _plan(questions, _answer_layers(job.job_url), _free_answers(), profile)
     _write_unknowns(job.job_url, unknown)
     print(
         f"unknowns: {UNKNOWNS_PATH} ({len(questions)} questions, "
@@ -350,6 +352,7 @@ def _plan(
     questions: Sequence[Question],
     layers: Sequence[Mapping[str, str]],
     free: Mapping[str, str] = {},
+    profile: Mapping[str, Any] = {},
 ) -> Tuple[List[Planned], List[Tuple[Question, str]]]:
     """Answer each question from the first layer whose answer resolves to a page option.
 
@@ -369,6 +372,10 @@ def _plan(
         rule = employment_history_option(question)  # hard rule D-049, before any bank layer
         if rule is not None:
             answered.append(Planned(question.control, question.key, question.kind, (rule,)))
+            continue
+        address = profile_address(question, profile)  # D-050, before the bank layers
+        if address is not None:
+            answered.append(Planned(question.control, question.key, question.kind, (address,)))
             continue
         for layer in layers:
             key = bank_key(question.key, layer)
@@ -864,7 +871,7 @@ def _fill_form(page: Any, job_url: JobUrl, job: Any, profile: Mapping[str, Any],
         print(f"{name}: {status}")
     bank = _answer_layers(job.job_url)
     free = _free_answers()
-    planned, unknown = _plan(custom_questions(job.payload), bank, free)
+    planned, unknown = _plan(custom_questions(job.payload), bank, free, profile)
     bank_status = fill_answers(page, planned)
     # Live scan after fills: anything not handled above (API omits some DOM questions).
     handled = {"first_name", "last_name", "email", "phone", "candidate-location", "resume"}
@@ -880,7 +887,7 @@ def _fill_form(page: Any, job_url: JobUrl, job: Any, profile: Mapping[str, Any],
         )
         if not item["empty"]:
             continue
-        page_planned, page_missed = _plan([question], bank, free)
+        page_planned, page_missed = _plan([question], bank, free, profile)
         for key, status in fill_answers(page, page_planned).items():
             print(f"{key}: {status}")
         page_unknown += page_missed

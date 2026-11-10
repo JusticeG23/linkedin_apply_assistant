@@ -268,6 +268,33 @@ def _yes_no_option(answer: str, question: Question) -> Optional[str]:
     return hits[0] if len(hits) == 1 else None
 
 
+# Address questions answered from applicant.yaml (D-050); normalized labels, exact match only.
+_STREET_LABELS = frozenset({"address", "street address", "address line 1"})
+_MAILING_LABELS = frozenset({
+    "mailing address", "home address", "current address", "what is your address",
+    "what is your mailing address", "what is your primary mailing address",
+})
+_POSTAL_LABELS = frozenset({"zip", "zip code", "postal code", "zip/postal code", "zip / postal code"})
+
+
+def profile_address(question: Question, profile: Mapping[str, Any]) -> Optional[str]:
+    """Street, full mailing line, or ZIP from ``applicant.yaml`` (D-050); None when not an address question.
+
+    Full mailing line is ``street, city, state zip``; it is used only when every part is set.
+    """
+    if question.kind != "text":
+        return None
+    street, city, state, postal = (str(profile.get(k) or "").strip() for k in
+                                   ("street_address", "city", "state", "postal_code"))
+    if question.key in _STREET_LABELS:
+        return street or None
+    if question.key in _MAILING_LABELS:
+        return f"{street}, {city}, {state} {postal}" if all((street, city, state, postal)) else None
+    if question.key in _POSTAL_LABELS:
+        return postal or None
+    return None
+
+
 # Hard rule (D-049): the applicant has only ever worked at Amazon (applicant.yaml
 # employment.employers_ever_worked). Employment-history questions about one named
 # company are answered from this, before any bank layer.
