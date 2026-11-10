@@ -67,6 +67,22 @@ _ALIASES = {
     "current title": "what is your current (or most recent) title",
     "current job title": "what is your current (or most recent) title",
 }
+_US_STATES = {
+    ab: name
+    for ab, name in (
+        pair.split(":", 1)
+        for pair in (
+            "AL:alabama,AK:alaska,AZ:arizona,AR:arkansas,CA:california,CO:colorado,CT:connecticut,"
+            "DE:delaware,FL:florida,GA:georgia,HI:hawaii,ID:idaho,IL:illinois,IN:indiana,IA:iowa,"
+            "KS:kansas,KY:kentucky,LA:louisiana,ME:maine,MD:maryland,MA:massachusetts,MI:michigan,"
+            "MN:minnesota,MS:mississippi,MO:missouri,MT:montana,NE:nebraska,NV:nevada,"
+            "NH:new hampshire,NJ:new jersey,NM:new mexico,NY:new york,NC:north carolina,"
+            "ND:north dakota,OH:ohio,OK:oklahoma,OR:oregon,PA:pennsylvania,RI:rhode island,"
+            "SC:south carolina,SD:south dakota,TN:tennessee,TX:texas,UT:utah,VT:vermont,"
+            "VA:virginia,WA:washington,WV:west virginia,WI:wisconsin,WY:wyoming,DC:district of columbia"
+        ).split(",")
+    )
+}
 _SHORT_HEADER = re.compile(r"^#{2,4}\s*Q:\s*(.+?)\s*$")
 _SHORT_PLACEHOLDER = "Answer"  # unfilled template answer in config/short_form_answers.md
 
@@ -268,6 +284,7 @@ def _yes_no_option(answer: str, question: Question) -> Optional[str]:
     return hits[0] if len(hits) == 1 else None
 
 
+_ZIP_KEYS = ("zip code", "postal code", "zip")
 # Address questions answered from applicant.yaml (D-050); normalized labels, exact match only.
 _STREET_LABELS = frozenset({"address", "street address", "address line 1"})
 _MAILING_LABELS = frozenset({
@@ -292,6 +309,27 @@ def profile_address(question: Question, profile: Mapping[str, Any]) -> Optional[
         return f"{street}, {city}, {state} {postal}" if all((street, city, state, postal)) else None
     if question.key in _POSTAL_LABELS:
         return postal or None
+    return None
+
+
+def city_state_zip(layers: Sequence[Mapping[str, str]]) -> Optional[str]:
+    """"City, ST ZIP" from bank ``current city`` + ``region (state/province)`` + a zip key.
+
+    Fails closed (None) unless city, a known US state name, and a zip are all in the
+    bank layers. The zip is not PII-blocked here: it is required by the form and only
+    composed when the owner has put it in the bank.
+    """
+    merged: Dict[str, str] = {}
+    for layer in layers:  # earlier layers win, as in _plan
+        for key, value in layer.items():
+            if value and value.strip():
+                merged.setdefault(key, value.strip())
+    city = merged.get("current city", "")
+    region = merged.get("region (state/province", "")
+    zip_code = next((merged[k] for k in _ZIP_KEYS if k in merged), "")
+    abbrev = next((ab for ab, name in _US_STATES.items() if name == region.casefold()), None)
+    if city and abbrev and zip_code:
+        return f"{city}, {abbrev} {zip_code}"
     return None
 
 

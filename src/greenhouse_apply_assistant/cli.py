@@ -29,6 +29,7 @@ from .answers import (
     Planned,
     Question,
     bank_key,
+    city_state_zip,
     closest_option,
     custom_questions,
     employment_history_option,
@@ -377,6 +378,11 @@ def _plan(
         if address is not None:
             answered.append(Planned(question.control, question.key, question.kind, (address,)))
             continue
+        if question.kind == "text" and re.search(r"\bcity\b", question.key) and re.search(r"\bzip\b", question.key):
+            composed = city_state_zip(layers)  # bank city+state+zip; fails closed without a zip
+            if composed is not None:
+                answered.append(Planned(question.control, question.key, question.kind, (composed,)))
+                continue
         for layer in layers:
             key = bank_key(question.key, layer)
             if key is None:
