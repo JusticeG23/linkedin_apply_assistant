@@ -61,6 +61,11 @@ _ALIASES = {
     "what is your preferred pronoun": "what are your personal pronouns",
     "linkedin url": "linkedin profile url",
     "do you need, or will you need in the future, any immigration-related support or sponsorship from earnin in order to begin or continue employment with earnin": "will you now or in the future require sponsorship for employment visa status",
+    "california consumer privacy act (ccpa": "personal information policy",
+    "current company": "who is your current (or most recent) employer",
+    "current employer": "who is your current (or most recent) employer",
+    "current title": "what is your current (or most recent) title",
+    "current job title": "what is your current (or most recent) title",
 }
 _SHORT_HEADER = re.compile(r"^#{2,4}\s*Q:\s*(.+?)\s*$")
 _SHORT_PLACEHOLDER = "Answer"  # unfilled template answer in config/short_form_answers.md
