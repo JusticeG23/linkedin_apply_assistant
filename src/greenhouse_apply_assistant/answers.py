@@ -268,6 +268,55 @@ def _yes_no_option(answer: str, question: Question) -> Optional[str]:
     return hits[0] if len(hits) == 1 else None
 
 
+# Hard rule (D-049): the applicant has only ever worked at Amazon (applicant.yaml
+# employment.employers_ever_worked). Employment-history questions about one named
+# company are answered from this, before any bank layer.
+_EMPLOYMENT_HISTORY = re.compile(
+    r"^(?:have|are) you (?:ever |previously |currently |formerly )*"
+    r"(?:been employed (?:at|by|with)|employed (?:at|by)|worked (?:for|with|at)"
+    r"|(?:been )?an? (?:(?:current|former) (?:or (?:current|former) )?)?employee (?:of|at)) "
+    r"(?P<company>[^,()?]+?)"
+    r"(?:\s*[,(].*|\s+(?:before|previously|in the past|at any point)\b.*|\s+as an? .*)?$"
+)
+_NOT_A_COMPANY = re.compile(
+    r"\b(us|we|our|your|this|any|anyone|someone|one|employer|company|organization|organisation)\b"
+)
+_DO_EMPLOYER = re.compile(r"\b(amazon|aws)\b")
+_NO_OPTION = re.compile(r"^no\b|\bnever\b|\bnot (?:an? )?(?:current |former )?(?:employee|worked)\b")
+_YES_OPTION = re.compile(r"^yes\b|^i (?:have|am)\b(?!.*\b(?:never|not|no)\b)")
+
+
+def employment_history_option(question: Question) -> Optional[str]:
+    """Option to pick for an employment-history question about named companies, else None.
+
+    Single-company questions: Amazon/AWS -> Yes; any other company -> No. Several
+    companies: all Amazon -> Yes; none Amazon -> No; mixed -> None. Fails closed (None)
+    for pronoun/generic targets ("us", "your employer"), other question shapes, text
+    fields, and any answer with no single matching option.
+    """
+    if question.kind not in ("select", "multi") or not question.options:
+        return None
+    match = _EMPLOYMENT_HISTORY.match(normalize_key(question.label))
+    if match is None:
+        return None
+    company = match.group("company").strip()
+    company = re.sub(r"^(?:the|a|an) ", "", company)
+    if not re.search(r"[a-z]", company) or _NOT_A_COMPANY.search(company):
+        return None
+    parts = [p.strip() for p in re.split(r"\s*(?:/|&|,| or | and )\s*", company) if p.strip()]
+    flags = {bool(_DO_EMPLOYER.search(p)) for p in parts}
+    if len(flags) != 1:
+        return None
+    answer = "Yes" if flags == {True} else "No"
+    if answer == "No":
+        exact = [o for o in question.options if o.strip().casefold() == "no"]
+        hits = exact or [o for o in question.options if _NO_OPTION.search(o.strip().casefold())]
+    else:
+        exact = [o for o in question.options if o.strip().casefold() == "yes"]
+        hits = exact or [o for o in question.options if _YES_OPTION.search(o.strip().casefold())]
+    return hits[0] if len(hits) == 1 else None
+
+
 def plan_answers(
     questions: Sequence[Question], bank: Mapping[str, str]
 ) -> Tuple[List[Planned], List[Tuple[Question, str]]]:

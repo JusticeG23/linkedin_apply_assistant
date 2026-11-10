@@ -31,6 +31,7 @@ from .answers import (
     bank_key,
     closest_option,
     custom_questions,
+    employment_history_option,
     load_bank,
     load_short_form,
     page_question,
@@ -365,6 +366,10 @@ def _plan(
             continue
         found: Optional[Planned] = None
         tried = False
+        rule = employment_history_option(question)  # hard rule D-049, before any bank layer
+        if rule is not None:
+            answered.append(Planned(question.control, question.key, question.kind, (rule,)))
+            continue
         for layer in layers:
             key = bank_key(question.key, layer)
             if key is None:
