@@ -628,11 +628,12 @@ def _chrome_installed() -> bool:
     return _chrome_binary() is not None
 
 
-def _launch_detached(playwright: Any) -> Any:
+def _launch_detached(playwright: Any) -> Tuple[Any, Dict[str, Any]]:
     """Start headed Chrome as its own session (survives this process), attach over CDP.
 
     The window gets a fresh user-data-dir under REVIEW_ROOT and a free port on
     127.0.0.1. Attaching does not own the browser: the caller must not close it.
+    Also returns the window's port, user-data-dir and pid for WINDOW_STATE_PATH.
     """
     binary = _chrome_binary()
     if binary is None:
@@ -642,7 +643,7 @@ def _launch_detached(playwright: Any) -> Any:
         port = sock.getsockname()[1]
     REVIEW_ROOT.mkdir(parents=True, exist_ok=True)
     user_dir = tempfile.mkdtemp(prefix=datetime.now().strftime("%Y%m%d-%H%M%S-"), dir=REVIEW_ROOT)
-    subprocess.Popen(
+    proc = subprocess.Popen(
         [binary, f"--remote-debugging-port={port}", f"--user-data-dir={user_dir}",
          "--no-first-run", "--no-default-browser-check"],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -658,7 +659,28 @@ def _launch_detached(playwright: Any) -> Any:
             if time.monotonic() > deadline:
                 raise RuntimeError("Chrome did not open its debugging port")
             time.sleep(0.25)
-    return playwright.chromium.connect_over_cdp(endpoint)
+    window = {"port": port, "user_data_dir": user_dir, "pid": proc.pid}
+    return playwright.chromium.connect_over_cdp(endpoint), window
+
+
+def _save_window(window: Mapping[str, Any], ready: Sequence[Any]) -> None:
+    """Record the window `run` left open so `refill` can find its tabs."""
+    tabs = [
+        {
+            "url": job_url.original_url,
+            "company": str(job.payload.get("company_name") or ""),
+            "title": str(job.payload.get("title") or ""),
+            "resume": str(resume_pdf),
+        }
+        for job_url, job, _, resume_pdf in ready
+    ]
+    state = {
+        "saved_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        **window,
+        "tabs": tabs,
+    }
+    WINDOW_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    WINDOW_STATE_PATH.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
 
 
 def _same_job(landed_url: str, expected: JobUrl) -> bool:
@@ -715,9 +737,11 @@ def _open(args: argparse.Namespace) -> int:
     # One headed browser window; one tab per job. `detach` (run) leaves it open.
     detach = getattr(args, "detach", False)
     with _playwright() as playwright:
+        window: Dict[str, Any] = {}
         try:
             if detach:
-                browser = _launch_detached(playwright)
+                WINDOW_STATE_PATH.unlink(missing_ok=True)  # never refill a previous run's window
+                browser, window = _launch_detached(playwright)
             else:
                 browser = playwright.chromium.launch(channel="chrome", headless=args.headless)
         except Exception as exc:
@@ -733,6 +757,7 @@ def _open(args: argparse.Namespace) -> int:
                 if _prefill(tabs[-1], job_url, job, profile, resume_pdf) != 0:
                     status = 2
             if detach:
+                _save_window(window, ready)
                 # Drop the start page Chrome opened with the window; job tabs stay.
                 for page in context.pages:
                     if page not in tabs and page.url in _START_PAGES:
@@ -1193,6 +1218,24 @@ def _build_parser() -> argparse.ArgumentParser:
         "--profile", default=str(_project_config_path("applicant.yaml")),
         help="private applicant profile (defaults to config/applicant.yaml)",
     )
+
+    refill_parser = commands.add_parser(
+        "refill",
+        help="fill the window left open by `run` with current answers (never submits)",
+        description=(
+            "Attach to the Chrome window recorded by the last `run` (data/review-window.json) "
+            "and fill each job's tab in place: current bank and confirmed answers, empty fields "
+            "only (typed values are kept). Never submits; leaves the window open."
+        ),
+    )
+    refill_parser.add_argument(
+        "--resume", metavar="CHOICE",
+        help="resume for every tab (family, filename substring or .pdf); default: each job's own",
+    )
+    refill_parser.add_argument(
+        "--profile", default=str(_project_config_path("applicant.yaml")),
+        help="private applicant profile (defaults to config/applicant.yaml)",
+    )
     return parser
 
 
@@ -1207,6 +1250,8 @@ def main(argv: Optional[list] = None) -> int:
             print(_search(args)[0], end="")
         elif args.command == "run":
             return _run(args)
+        elif args.command == "refill":
+            return _refill(args)
         else:
             return _open(args)
         return 0
