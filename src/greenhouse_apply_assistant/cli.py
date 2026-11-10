@@ -66,6 +66,8 @@ ANSWERS_PATH = PROJECT_ROOT / "config" / "answers.md"
 # Free-response answers for textarea/text questions (matched by ``### Q:`` header).
 SHORT_FORM_PATH = PROJECT_ROOT / "config" / "short_form_answers.md"
 UNKNOWNS_PATH = PROJECT_ROOT / "data" / "unknowns.md"
+# Window left open by the latest `run` (port, profile dir, pid, job tabs); overwritten each run.
+WINDOW_STATE_PATH = PROJECT_ROOT / "data" / "review-window.json"
 # Local log of prefilled jobs; the owner edits status to "submitted" by hand.
 APPLICATIONS_PATH = PROJECT_ROOT / "data" / "applications.md"
 _APPLICATIONS_HEAD = "| date | company | title | url | resume | required-empty | status |"
