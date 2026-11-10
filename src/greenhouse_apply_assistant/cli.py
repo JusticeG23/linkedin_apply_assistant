@@ -687,12 +687,13 @@ def _open(args: argparse.Namespace) -> int:
     if args.resume == ["list"]:
         print("\n".join(pdf.as_posix() for pdf in _resume_pdfs(root)))
         return 0
-    max_prefill = _guardrails()["max_prefill"]
+    # `run --limit N` raises the cap for that run only; direct `open` uses max_prefill.
+    max_prefill = getattr(args, "limit", None) or _guardrails()["max_prefill"]
     if len(args.url) > max_prefill:
         return _fail(
             "limit",
             f"{len(args.url)} URLs given; max_prefill is {max_prefill} "
-            "(config/guardrails.yaml); open at most that many per run",
+            "(config/guardrails.yaml; --limit on run); open at most that many per run",
         )
     # --resume once applies to every URL; otherwise one --resume per URL, in order.
     if len(args.resume) not in (1, len(args.url)):
@@ -809,6 +810,11 @@ def _prefill(page: Any, job_url: JobUrl, job: Any, profile: Mapping[str, Any], r
     page.goto(job_url.original_url)
     if not _same_job(page.url, job_url):
         return _fail("landing", f"browser landed on {page.url}, not the requested job")
+    return _fill_form(page, job_url, job, profile, resume_pdf)
+
+
+def _fill_form(page: Any, job_url: JobUrl, job: Any, profile: Mapping[str, Any], resume_pdf: Path) -> int:
+    """Fill the open application form in place (no navigation), read back, record. 0 ok, 2 failed."""
     if page.locator("#first_name").count() == 0:
         return _fail(
             "form",
@@ -852,15 +858,15 @@ def _prefill(page: Any, job_url: JobUrl, job: Any, profile: Mapping[str, Any], r
     for key, status in bank_status.items():
         shown = key if len(key) <= _KEY_WIDTH else key[: _KEY_WIDTH - 3] + "..."
         print(f"{shown}: {status}")
+    # A question the live form now holds (filled before or by this fill) is not unanswered.
+    live = {item["id"] for item in scan_form(page, [], with_options=False) if not item["empty"]}
+    unknown = [(question, note) for question, note in unknown if question.control not in live]
     _write_unknowns(job.job_url, unknown + page_unknown)
     print(
         f"unanswered: {len(unknown) + len(page_unknown)} "
         "(see data/unknowns.md; run inspect to refresh)"
     )
-    required_empty = [
-        item for item in scan_form(page, [], with_options=False)
-        if item["required"] and item["empty"]
-    ]
+    required_empty = _required_empty(page)
     print(f"required-empty: {len(required_empty)}")
     for item in required_empty[:20]:
         print(item["label"] or f"(no label: {item['id']})")
@@ -873,6 +879,75 @@ def _prefill(page: Any, job_url: JobUrl, job: Any, profile: Mapping[str, Any], r
     )
     print(f"recorded: {APPLICATIONS_PATH}")
     return 0
+
+
+def _required_empty(page: Any) -> list:
+    return [
+        item for item in scan_form(page, [], with_options=False)
+        if item["required"] and item["empty"]
+    ]
+
+
+def _refill(args: argparse.Namespace) -> int:
+    """Fill the window `run` left open: current answer layers, empty fields only, no submit.
+
+    Attaches over CDP to the recorded port and fills each job's existing tab in place
+    (no navigation). Tabs the owner closed are skipped. Disconnects without closing Chrome.
+    """
+    try:
+        state = json.loads(WINDOW_STATE_PATH.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return _fail("refill", f"no review window recorded ({WINDOW_STATE_PATH.name} missing)",
+                     "run `run` first, or `open URL --resume FAMILY`")
+    except (OSError, ValueError) as exc:
+        return _fail("refill", f"state file unreadable: {_describe(exc)}")
+    port = state["port"]
+    endpoint = f"http://127.0.0.1:{port}"
+    profile = _load_yaml_mapping(_require_file(args.profile, "profile"), "profile")
+    override = _resolve_resume(args.resume, _resume_root(None)) if args.resume else None
+    with _playwright() as playwright:
+        try:
+            browser = playwright.chromium.connect_over_cdp(endpoint)
+            context = browser.contexts[0]
+        except Exception:
+            return _fail(
+                "refill",
+                f"review window is gone (no Chrome on port {port}; pid {state.get('pid')})",
+                "run `run` again, or `open URL --resume FAMILY`",
+            )
+        print(f"window: attached port {port} (pid {state.get('pid')})")
+        before = len(context.pages)
+        status = 0
+        for tab in state.get("tabs", []):
+            label = f"{tab.get('company')} | {tab.get('title')}"
+            try:
+                job_url = parse_job_url(tab["url"])
+            except InvalidJobUrlError:
+                print(f"skipped: {label}; recorded url invalid")
+                status = 2
+                continue
+            page = next((p for p in context.pages if _same_job(p.url, job_url)), None)
+            if page is None:
+                print(f"skipped: {label}; tab closed, not refilled")
+                continue
+            resume_pdf = override or Path(tab["resume"])
+            if not resume_pdf.is_file():
+                print(f"skipped: {label}; resume not found: {resume_pdf.name}")
+                status = 2
+                continue
+            try:
+                job = fetch_greenhouse_job(job_url.original_url)
+            except Exception as exc:
+                print(f"skipped: {label}; {_describe(exc)}")
+                status = 2
+                continue
+            print(f"job: {job_url.board_token} job {job_url.job_id} | {label}")
+            print(f"required-empty before: {len(_required_empty(page))}")
+            if _fill_form(page, job_url, job, profile, resume_pdf) != 0:
+                status = 2
+        print(f"tabs: {before} before, {len(context.pages)} after")
+        # No browser.close(): leaving the `with` only disconnects; Chrome stays open.
+        return status
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -888,6 +963,7 @@ def _run(args: argparse.Namespace) -> int:
         "prefilled": 0, "mismatches": 0, "required": 0, "unanswered": 0, "notes": "ok",
     }
     code = 0
+    refused = False
     try:
         if resume is None:
             raise ValueError("give --family or --resume (the resume PDF open attaches)")
@@ -906,6 +982,7 @@ def _run(args: argparse.Namespace) -> int:
             open_args = argparse.Namespace(
                 url=[job.job_url for job, _ in stats["shown"]], resume=[resume],
                 resume_root=args.resume_root, headless=False, detach=True, profile=args.profile,
+                limit=args.limit,
             )
             captured = io.StringIO()
             with redirect_stdout(captured):
@@ -918,6 +995,8 @@ def _run(args: argparse.Namespace) -> int:
             row["unanswered"] = sum(int(n) for n in re.findall(r"^unanswered: (\d+)", out, re.M))
             if code:
                 row["notes"] = f"open failed ({row['shown'] - row['prefilled']} of {row['shown']} not prefilled)"
+            # Refused before any browser stage: nothing opened, so no runs.md row.
+            refused = "browser: ok" not in out
         elif row["matched"] == 0:
             row["notes"] = "no matches"
     except Exception as exc:
@@ -937,13 +1016,14 @@ def _run(args: argparse.Namespace) -> int:
         f", stopped {row['stopped']}"
         + ("" if row["notes"] == "ok" else f"; notes: {row['notes']}")
     )
-    cells = [stamp, row["query"], row["read"], row["matched"], row["prefilled"], row["shown"],
-             row["mismatches"], row["required"], row["unanswered"], row["stopped"], row["notes"]]
-    if not RUNS_PATH.is_file():
-        RUNS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        RUNS_PATH.write_text(_RUNS_HEAD + "\n|" + "---|" * 11 + "\n", encoding="utf-8")
-    with RUNS_PATH.open("a", encoding="utf-8") as runs:
-        runs.write("| " + " | ".join(_cell(str(c)) for c in cells) + " |\n")
+    if not refused:
+        cells = [stamp, row["query"], row["read"], row["matched"], row["prefilled"], row["shown"],
+                 row["mismatches"], row["required"], row["unanswered"], row["stopped"], row["notes"]]
+        if not RUNS_PATH.is_file():
+            RUNS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            RUNS_PATH.write_text(_RUNS_HEAD + "\n|" + "---|" * 11 + "\n", encoding="utf-8")
+        with RUNS_PATH.open("a", encoding="utf-8") as runs:
+            runs.write("| " + " | ".join(_cell(str(c)) for c in cells) + " |\n")
     print(line)
     return code
 
