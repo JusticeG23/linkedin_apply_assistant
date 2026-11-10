@@ -1,5 +1,7 @@
 # Worker loop runbook
 
+> Pointer: the end-to-end cycle (run, propose, Lavish, promote, refill, report) is in `config/agent-sop.md`.
+
 Status: canonical (M3, validator D-041). Rules: D-027, D-028, D-036, D-037, D-040, D-041, D-044, D-045. Never submit (D-001, D-017). In-session agent, no API key for the loop (D-020).
 
 Scope: run CLI, read gaps, propose answers, edit `data/unknowns.md` rows, rerun `open`, report. No source or state-file edits.
@@ -26,6 +28,8 @@ Never reuse a `proposed` row for another job. The tool reuses `confirmed` rows f
 3. Else use an allowed fact from `config/applicant.yaml` (section 5).
 4. Else guess. Write `proposed`, confidence `low`.
 5. Never edit `config/answers.md` or `config/applicant.yaml`.
+
+Profile facts (D-049 and profile keys in section 5): always confidence `high`, never a review-page question. Unanswered = Tool miss (Tool issues list), not a DO question.
 
 ## 3. Free response and controls
 
@@ -66,7 +70,7 @@ No answer text. No `applicant.yaml` values.
 - Denylist (`config/denylist.md`): `open` refuses. Do not work around it.
 - Caps are enforced in code. Do not raise them.
 - Allowed profile keys (names only): first_name, last_name, full_name, email, phone, city, state, country, work_authorized_us, needs_sponsorship, citizenship_country, phone_country_code, employers_previously_worked, subject_to_non_compete, h1b_status_last_six_years, permanent_residency_after_citizenship, last_citizenship_or_lpr_country, linkedin_profile_url, education.*, employment.*, relocation_preferences, consider_future_opportunities.
-- Never send or log: street address, government IDs, card or bank details, passwords, latitude, longitude.
+- Street address and ZIP may be used and sent to the LLM (D-050). Never send or log: government IDs, card or bank details, passwords, latitude, longitude.
 - Write only `data/unknowns.md`. Keep rows of other jobs. Never edit `config/`, source, `PLAN.md`, `TASKS.md`, or `DECISIONS.md`.
 
 ## 6. Consolidation (D-036; dedicated worker, never the loop worker)
@@ -89,15 +93,13 @@ When: after the loop's last `open` run for a job. Quality pass only; not a submi
 
 Model: validator is `opencode/claude-sonnet-5-5`, set explicitly on the subagent call (subagents default to Haiku). One validator per job. Validator returns text only; the orchestrator writes `data/unknowns.md`. No profile facts, no `applicant.yaml`, no other jobs' rows.
 
-Sanitized resume (resume text, contact lines dropped; prints counts only). Source: family `resume.md` (no PDF text extractor installed). Output is outside the repo; delete after the run.
+Sanitized resume (resume text, contact lines dropped; street and suite/apt lines kept per D-050; prints counts only). Source: family `resume.md` (no PDF text extractor installed). Output is outside the repo; delete after the run.
 
 ```sh
 python3 - ~/Documents/resume/role_family_build/<family>/resume.md "${TMPDIR%/}/opencode/resume-sanitized.md" <<'PY'
 import re, sys
 P = [r"[\w.+-]+@[\w-]+(\.[\w-]+)+", r"(\+\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}",
-     r"https?://|www\.|\b[\w-]+\.(com|io|dev|net|org|ai)\b",
-     r"\b\d{1,6}\s+([NSEW]\.?\s+)?[A-Z][\w.]*(\s+[\w.]+){0,3}\s+(St|Street|Ave|Avenue|Rd|Road|Blvd|Dr|Drive|Way|Ln|Lane|Ct|Pl|Pkwy|Ter|Cir)\b",
-     r"\b(Suite|Ste|Apt|PO Box)\b"]
+     r"https?://|www\.|\b[\w-]+\.(com|io|dev|net|org|ai)\b"]
 kept = []; drop = 0
 for line in open(sys.argv[1], encoding="utf-8"):
     if any(re.search(p, line) for p in P): drop += 1
