@@ -22,7 +22,7 @@ applied_ai_eval_platform, backend_engineer, data_engineer, data_platform, distri
 - `search --family data_platform` with no row: error "no keywords for family 'data_platform'; add a row ...".
 - `search --family nope`: error listing the 8 valid dirs.
 - `search --family "software engineer"`: error (no such dir; seeded row kept).
-- Live, temp row `| data_platform | Data Platform |` (added, run, removed; file restored): output line `family data_platform: query 'Data Platform'; open --resume data_platform would use data_platform/Justice_Garner_Data_Platform_Engineer_2026.pdf`; 0 matched, 0 MV rows kept of 59 unique results. Family-specific query confirmed; no matches for Data Platform in MV today.
+- Live, temp row `| data_platform | Data Platform |` (added, run, removed; file restored): output line `family data_platform: query 'Data Platform'; open --resume data_platform would use data_platform/<resume-file>.pdf`; 0 matched, 0 MV rows kept of 59 unique results. Family-specific query confirmed; no matches for Data Platform in MV today.
 - Live default `search` (no args): 2 matched (1 Arc Power, Tapestry); reasons `context_rules:rejected=1, max_required_yoe=4, target_min_base=2, location.include=1`. Same as SRCH-1a baseline.
 
 ## Why one Mountain View row fails `location.include` (EarnIn 8335461)
