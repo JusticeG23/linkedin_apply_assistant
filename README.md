@@ -40,7 +40,7 @@ Option B, step by step:
 .venv/bin/greenhouse-assistant inspect JOB_URL
 ```
 
-Gaps, via an agent: ask an agent to run the worker loop on a URL per `config/worker-loop.md` (section 1). It runs `open --headless`, writes `proposed` rows to `data/unknowns.md`, reruns (max 3 `open` runs per job), and reports leftovers. You review the rows and promote good ones to `confirmed` (see Unknown answers). Only `confirmed` rows are reused across jobs.
+Gaps, via an agent: ask an agent to run the full prefill cycle per `config/agent-sop.md`, or the worker loop on a URL per `config/worker-loop.md` (section 1). It runs `open --headless`, writes `proposed` rows to `data/unknowns.md`, reruns (max 3 `open` runs per job), and reports leftovers. You review the rows and promote good ones to `confirmed` (see Unknown answers). Only `confirmed` rows are reused across jobs.
 
 Review and submit: run `open JOB_URL --resume FAMILY` headed, review the form, and click submit yourself. The tool never submits.
 
@@ -164,6 +164,7 @@ worker tailors the matching answer per job, M3 planned). Dropdown answers match 
 closest option (`ok~`). `open --headless` runs without waiting for Enter. Each
 `open` records the job in `data/applications.md` (set status to `submitted` by
 hand). The run ends with `required-empty: N` listing required fields still blank.
+Hard rule (D-049, `answers.py` `employment_history_option`, applied first in `cli._plan`): employment-history questions about one named company are answered No, Amazon/AWS Yes, before any bank layer.
 
 ## Unknown answers
 
