@@ -142,5 +142,6 @@ Note: `run` only prefills; unanswered rows from `run` need the section 1 loop be
    - Basic fact or job-specific question: `key | answer | source` row in `config/answers.md`, source `you`, key = the row's normalized question text or bank key. Dedupe by key (same answer: skip; different: DO decision wins, report "changed"). Never duplicate a key.
    - Free response: `### Q: <question>` section in `config/short_form_answers.md`, answer as full text. Header = question.
    - Skip or drop: not promoted.
-4. Empty `data/unknowns.md` to its header and separator rows. Every row must be accounted for (promoted, moved, skipped, or dropped).
-5. Report counts and the per-ID receipt. No answer text in chat.
+4. Refill the open window: after promotion, run `.venv/bin/greenhouse-assistant refill` so the promoted answers fill the still-open `run` window (empty fields only; typed values kept; never submits). Report its per-job `required-empty` and `unanswered` counts.
+5. Empty `data/unknowns.md` to its header and separator rows. Every row must be accounted for (promoted, moved, skipped, or dropped).
+6. Report counts and the per-ID receipt. No answer text in chat.
