@@ -15,8 +15,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import urllib.request
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import datetime, timezone
 from collections.abc import Mapping, Sequence
@@ -717,6 +718,14 @@ def _describe(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {lines[0] if lines else 'no message'}"
 
 
+def _where(exc: BaseException) -> str:
+    """``_describe`` plus the innermost project frame (file:line) and the locator Playwright was waiting on."""
+    frames = [f for f in traceback.extract_tb(exc.__traceback__) if "greenhouse_apply_assistant" in f.filename]
+    site = f" at {Path(frames[-1].filename).name}:{frames[-1].lineno} {frames[-1].name}" if frames else ""
+    waiting = re.search(r"waiting for (.+)", str(exc))
+    return _describe(exc) + site + (f"; {waiting.group(1).strip()[:120]}" if waiting else "")
+
+
 def _fail(name: str, detail: str, fix: Optional[str] = None) -> int:
     print(f"{name}: fail - {detail}", file=sys.stderr)
     if fix:
@@ -774,7 +783,11 @@ def _open(args: argparse.Namespace) -> int:
                 if index:
                     time.sleep(_OPEN_GAP_SECONDS)
                 tabs.append(context.new_page())
-                if _prefill(tabs[-1], job_url, job, profile, resume_pdf) != 0:
+                try:
+                    if _prefill(tabs[-1], job_url, job, profile, resume_pdf) != 0:
+                        status = 2
+                except Exception as exc:  # one job's browser error must not drop the rest
+                    _fail("prefill", f"{job_url.board_token} job {job_url.job_id}: {_where(exc)}")
                     status = 2
             if detach:
                 _save_window(window, ready)
@@ -1030,16 +1043,20 @@ def _run(args: argparse.Namespace) -> int:
                 limit=args.limit,
             )
             captured = io.StringIO()
-            with redirect_stdout(captured):
+            errors = io.StringIO()
+            with redirect_stdout(captured), redirect_stderr(errors):
                 code = _open(open_args)
             out = captured.getvalue()
             print(out, end="")
+            print(errors.getvalue(), end="", file=sys.stderr)
             row["prefilled"] = len(re.findall(r"^recorded: ", out, re.M))
             row["mismatches"] = len(re.findall(r": mismatch$", out, re.M))
             row["required"] = sum(int(n) for n in re.findall(r"^required-empty: (\d+)$", out, re.M))
             row["unanswered"] = sum(int(n) for n in re.findall(r"^unanswered: (\d+)", out, re.M))
             if code:
-                row["notes"] = f"open failed ({row['shown'] - row['prefilled']} of {row['shown']} not prefilled)"
+                failed = re.search(r"^prefill: fail - (.*)$", errors.getvalue(), re.M)
+                row["notes"] = f"open failed ({row['shown'] - row['prefilled']} of {row['shown']} not prefilled)" + (
+                    f"; {failed.group(1)[:200]}" if failed else "")
             # Refused before any browser stage: nothing opened, so no runs.md row.
             refused = "browser: ok" not in out
         elif row["matched"] == 0:
@@ -1051,8 +1068,8 @@ def _run(args: argparse.Namespace) -> int:
             print("login needed: sign in to my.greenhouse.io in the search profile, then rerun",
                   file=sys.stderr)
         else:
-            row["notes"] = _describe(exc)
-            print(f"error: {_describe(exc)}", file=sys.stderr)
+            row["notes"] = _where(exc)
+            print(f"error: {_where(exc)}", file=sys.stderr)
 
     line = (
         f"{stamp} {row['query']}: read {row['read']}, matched {row['matched']}, "
