@@ -6,5 +6,5 @@
 # max_pages: search result pages read by `search` (about 12 jobs each; 3 s apart).
 # CLI flags --max-read, --limit, --pages override these for one run.
 max_read: 50
-max_prefill: 10
+max_prefill: 5
 max_pages: 8
