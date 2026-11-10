@@ -1361,3 +1361,20 @@ Review windows stay open. The agent did not kill them. `data/review-window.json`
 **Rationale:** Tracker and bank must match what was actually submitted so later runs do not treat submitted jobs as open and so the native-name answer is bank-only.
 
 **Revisit when:** The submit gate is built (SUB-1), or the DO wants manual submits counted toward the first-3 approval rule.
+
+## D-060: Denylist edited by Decision Owner; high-value names removed, Figma added
+
+**Timestamp:** 2026-11-10T07:05:00Z
+
+**Owner:** Decision Owner (user).
+
+**Context:** DO edited `config/denylist.md` on 2026-11-10 by hand. Staged diff (`git diff --cached -- config/denylist.md`) shows removed entries: Uber (Uber Technologies) (Uber Freight), Anthropic, Apple, Microsoft (GitHub), Netflix, Stripe, Snap Inc. (Snapchat). Added: Figma. Unchanged content: Google (Alphabet) (YouTube), OpenAI, Amazon (AWS) (Twitch), Meta (Facebook) (Instagram) (WhatsApp) (Meta Platforms) (Meta and Amazon lines moved to the end of the list; content unchanged). Alias entries YouTube and AWS are unchanged.
+
+**Decision:**
+- Denylist now: Google (Alphabet) (YouTube), Figma, OpenAI, Amazon (AWS) (Twitch), Meta (Facebook) (Instagram) (WhatsApp) (Meta Platforms).
+- Supersedes for the removed names only: D-039 "keep aliases, no other names" (its audit kept all entries) and the original GRD-2 high-value seed (D-035 scope) for Uber, Anthropic, Apple, Microsoft, Netflix, Stripe, Snap.
+- File header comment still says "all kept" (D-039); left as is, stale for this edit.
+
+**Rationale:** DO's own choice; denylist is hand-edited by DO.
+
+**Revisit when:** DO wants high-value peers (removed names above) back on the denylist.
