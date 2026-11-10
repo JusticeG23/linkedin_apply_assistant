@@ -161,7 +161,11 @@ textarea, dropdown (react-select combobox), checkbox groups. Radio and native
 `config/answers.md` (`key | answer | source`, ignored); free-response answers live
 in `config/short_form_answers.md` (ignored, one `### Q:` header per question; the
 worker tailors the matching answer per job, M3 planned). Dropdown answers match the
-closest option (`ok~`). `open --headless` runs without waiting for Enter. Each
+closest option (`ok~`). A question filled from a fuzzy (not exact or alias) bank key
+reports `ok~bank` in `open`; `inspect` prints the count as `via fuzzy bank`. Fuzzy keys need
+symmetric token coverage (>= half of both question and key tokens, key at most 1.5x the question),
+so a generic question cannot fill from a long office- or company-specific key. Such a fill is not
+bank for the submit gate until reviewed. `open --headless` runs without waiting for Enter. Each
 `open` records the job in `data/applications.md` (set status to `submitted` by
 hand). The run ends with `required-empty: N` listing required fields still blank.
 Hard rule (D-049, `answers.py` `employment_history_option`, applied first in `cli._plan`): employment-history questions about one named company are answered No, Amazon/AWS Yes, before any bank layer.

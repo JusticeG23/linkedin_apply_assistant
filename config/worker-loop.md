@@ -2,7 +2,7 @@
 
 > Pointer: the end-to-end cycle (run, propose, Lavish, promote, refill, report) is in `config/agent-sop.md`.
 
-Status: canonical (M3, validator D-041). Rules: D-027, D-028, D-036, D-037, D-040, D-041, D-044, D-045. Never submit (D-001, D-017). In-session agent, no API key for the loop (D-020).
+Status: canonical (M3, validator D-041). Rules: D-027, D-028, D-036, D-037, D-040, D-041, D-044, D-045, D-055. Never submit (D-001, D-017). In-session agent, no API key for the loop (D-020).
 
 Scope: run CLI, read gaps, propose answers, edit `data/unknowns.md` rows, rerun `open`, report. No source or state-file edits.
 
@@ -12,7 +12,7 @@ Scope: run CLI, read gaps, propose answers, edit `data/unknowns.md` rows, rerun 
 2. Read the job line. Take company and title from it. Do not use the URL slug.
 3. Read `required-empty` and each `unanswered` row for this job URL. Ignore other jobs.
 4. Answer each question (sections 2 and 3). Always answer. Guess when unsure. Textarea or free-response: check `config/short_form_answers.md` first (section 3) before any guess.
-5. Write one row per question: status `proposed`, source `agent`. Note = `high`, `med` or `low`, then ` - `, then basis. Never use `|` in a note.
+5. Write one row per question: status `proposed`, source `agent`. Note = `high`, `med` or `low`, then ` - `, then basis. Never use `|` in a note. Tailored free-response rows: same, with no `validator=` mark (section 3, D-055).
 6. Run `open <job-url> --resume <family> --headless` again. Proposed rows fill the form.
 7. Repeat steps 3-6 only if rows are still `unanswered` or `required-empty` is non-zero.
 8. Report (section 4). Stop. Never submit. Then section 7 (validator quality pass) runs; it is not a submit gate (D-045).
@@ -39,6 +39,7 @@ Free response (class B):
 3. Send only: question, job title, company, matched answer.
 4. No header matches: fresh short answer from resume and normal facts. Confidence `low`, basis `no short_form match`.
 5. Never overwrite `config/short_form_answers.md`. `answer` is the full text the form receives.
+6. Tailored rows (steps 2 and 4): write `source=agent` with no `validator=` mark. Workers never classify a tailored answer as substitution or generated; the reviewer does (section 7b, D-055).
 
 Controls:
 - text, textarea: free text.
@@ -89,7 +90,7 @@ Open (Decision Owner): confirm lat/long exclusion. CRON-1 scheduler is out of sc
 
 ## 7. Validation (D-041; orchestrator, not the loop worker)
 
-When: after the loop's last `open` run for a job. Quality pass only; not a submit gate (D-045). Scope: every `proposed` row for that job URL (rows with no `validator=` in note). Re-run only for new `proposed` rows.
+When: after the loop's last `open` run for a job. Quality pass only; not a submit gate (D-045). Coordinator default: a fuzzy bank fill (`ok~bank` in `open`) is not bank for the submit gate until reviewed by the Decision Owner. Scope: every `proposed` row for that job URL (rows with no `validator=` in note). Re-run only for new `proposed` rows.
 
 Model: validator is `opencode/claude-sonnet-5-5`, set explicitly on the subagent call (subagents default to Haiku). One validator per job. Validator returns text only; the orchestrator writes `data/unknowns.md`. No profile facts, no `applicant.yaml`, no other jobs' rows.
 
@@ -131,7 +132,20 @@ Recording (orchestrator, `data/unknowns.md` rows only):
 - `flag`: `answer` unchanged; `status` stays `proposed`.
 - Counts only in chat: accept, revised, flag per job.
 
-Submit gate (D-040 as amended by D-045, SUB-1): submit only if every answer filled for the job comes from `config/answers.md` or from `confirmed` rows in `data/unknowns.md`. Any `proposed` row used, or any `source=agent` answer, blocks submit; leave the filled form for DO review. The validator result does not decide submit. Other D-040 conditions still apply (required-empty 0, no required `missing`, fit and denylist pass, cap 5, first 3 need DO approval).
+Submit gate (D-040 as amended by D-045 and D-055, SUB-1): submit only if every answer filled for the job comes from `config/answers.md`, from `confirmed` rows in `data/unknowns.md`, or from a tailored free-response row marked `validator=substitution` (section 7b). Any `proposed` row used, any `source=agent` answer without that mark (including `validator=generated`), blocks submit; leave the filled form for DO review. The validator result does not decide submit. Other D-040 conditions still apply (required-empty 0, no required `missing`, fit and denylist pass, cap 5, first 3 need DO approval).
+
+## 7b. Free-response substitution review (D-055; Coordinator or reviewer model, never the loop worker)
+
+When: before the submit gate, for each tailored free-response row (`source=agent`, from a `### Q:` header match, no `validator=` mark). Rows with a mark are skipped.
+
+Reviewer: the Coordinator, or a validator subagent with explicit model `opencode/claude-sonnet-5-5`. Input per row only: question, source answer (matched header, from `config/short_form_answers.md`), tailored answer, job title and company. Reviewer never edits `config/short_form_answers.md`; it returns text only, and the orchestrator writes `data/unknowns.md`.
+
+Output per row: `substitution` or `generated`.
+- `substitution`: the tailored answer differs from the source only by company name, job title or role name, team or product name, or a role field swap (e.g. "full stack" to "data engineering").
+- `generated`: any other change, including added, removed or reworded claims or sentences, or no header match.
+- Unsure: `generated`.
+
+Recording: append `; validator=substitution - <swap, max 10 words>` or `; validator=generated - <reason, max 10 words>` to `note`. No `|`. A row with no mark counts as generated.
 
 ## 8. Review and promote (D-047)
 
