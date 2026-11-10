@@ -1,6 +1,6 @@
 # Decisions and Product Constraints
 
-Last updated: 2026-11-09
+Last updated: 2026-11-10
 
 ## D-001: Keep application submission human-controlled
 
@@ -616,6 +616,8 @@ submission is enabled (SUB-1), or Decision Owner restores the no-guess rule.
 
 ## D-028: Two answer classes; free-response tailored from short-form file
 
+**Status:** Submit eligibility of tailored free responses set by D-055 (2026-11-10T06:11:19Z): simple substitution counts as bank; other changes block submit.
+
 **Timestamp:** 2026-11-08T23:19:41Z
 
 **Owner:** Decision Owner (user).
@@ -1045,6 +1047,8 @@ Open for Decision Owner: resume text may hold a street address or phone. Project
 
 ## D-045: Submit gate uses bank-only answers; validator is a quality pass
 
+**Status:** Tailored free-response rows: amended by D-055 (2026-11-10T06:11:19Z); `validator=substitution` counts as bank.
+
 **Timestamp:** 2026-11-09T09:02:45Z
 
 **Owner:** Decision Owner (user).
@@ -1242,3 +1246,118 @@ Review windows stay open. The agent did not kill them. `data/review-window.json`
 **Rationale:** DO instruction; removes the stale rule that blocked address fields.
 
 **Revisit when:** DO changes the address policy again.
+
+## D-055: Tailored free response counts as bank only for simple substitution
+
+**Status:** Active. Amends D-028 (submit eligibility) and D-045 condition 2 for tailored free-response rows only.
+
+**Timestamp:** 2026-11-10T06:11:19Z
+
+**Owner:** Decision Owner (user).
+
+**Context:** D-028 has the worker tailor free-response answers from `config/short_form_answers.md` to each job. D-045 blocks submit for any `source=agent` answer, so every tailored free response blocked submit. Most tailoring only swaps a company, title or role term; other edits change content.
+
+**Decision:**
+(a) A tailored free-response answer counts as a bank answer for the D-045 gate only if the change from its source answer is a simple substitution: company name, job title or role name, team or product name, or a role field swap (e.g. "full stack" to "data engineering").
+(b) Any other change (new, removed or reworded claims or sentences, or an answer written fresh with no header match) is agent-generated and blocks submit.
+(c) Workers cannot classify or promote. A reviewer (the Coordinator, or a validator run with explicit model `opencode/claude-sonnet-5-5`) compares the tailored text with its source answer and writes the mark in the `note` of the `data/unknowns.md` row: `validator=substitution` (counts as bank) or `validator=generated` (blocks submit). Note fields are `;`-separated.
+(d) A tailored free-response row with no mark counts as agent-generated until reviewed.
+(e) The reviewer never edits `config/short_form_answers.md`. Procedure: `config/worker-loop.md` section 7b.
+
+**Rationale:** Header-matched substitutions can pass the gate without a human rewriting each answer. Rewritten content stays fail closed. Marks sit in the existing `note` field, so no schema change.
+
+**Tradeoffs:** The substitution call is a model judgment; a wrong `substitution` mark would let generated text count as bank. Unmarked rows stay blocked, so the default is safe.
+
+**Revisit when:** A wrong `substitution` mark is found or submitted; DO changes the substitution list; or the D-045 bank-only rule changes.
+
+## D-056: Bank review via Lavish: 3 agent guesses confirmed, 4 bank rows confirmed
+
+**Timestamp:** 2026-11-10T06:17:29Z
+
+**Owner:** Decision Owner (user).
+
+**Context:** Three Verkada/Atomic Machines form questions had agent-proposed answers only (`proposed`, source `agent`). Four `config/answers.md` rows had source `derived`, `guess`, or "Decision Owner to confirm". Review ran as one Lavish page (`data/bank-review.html`, gitignored, deleted after apply).
+
+**Decision:** Decision Owner confirmed all 7 rows as shown (no edits, no removals).
+- Moved to `config/answers.md` (source `you`), removed from `data/unknowns.md`: 3 rows (Linux experience: Yes; 3 years systems software: Yes; onsite five days Mon-Fri: Yes). Dedupe by key: no conflicts.
+- Kept in `config/answers.md`, source changed to `you`: 4 rows (veteran status; everpure previously worked; everpure deemed export; discipline).
+- Backups taken outside repo before apply.
+
+**Counts:** `config/answers.md` 91 → 94 rows. `data/unknowns.md` 12 → 9 rows. Conflicts: 0.
+
+**Rationale:** DO review of agent guesses and derived bank rows per D-027, D-036, D-047, D-045.
+
+**Revisit when:** A confirmed answer proves wrong on a real form, or a new derived/guess bank row appears.
+
+## D-057: Fuzzy bank fills (`ok~bank`) do not count as bank for the submit gate until reviewed
+
+**Status:** Coordinator default, revisit on DO feedback. Amends D-045 condition 1 and D-055 scope for fuzzy bank fills only.
+
+**Timestamp:** 2026-11-10T06:21:41Z
+
+**Owner:** Decision Owner (user).
+
+**Context:** `open` fills a question from a fuzzy `config/answers.md` key and reports `ok~bank` (D-020, D-048). Fuzzy matching can pick a bank key that is close but not the same question. D-045 counts bank rows as bank, so a fuzzy fill could pass the gate unreviewed. Code rule (`answers.py` `_FUZZY_COVER` 0.5, `_FUZZY_LEN` 1.5): key tokens <= 1.5x question tokens and shared tokens >= 50% of both sides. Exact and alias matches are not affected.
+
+**Decision:** Coordinator default until the DO decides otherwise:
+(a) Exact-key and alias bank fills count as bank for the D-045 gate.
+(b) A fuzzy bank fill (`ok~bank`) does NOT count as bank until either (i) a reviewer (Coordinator, or `opencode/claude-sonnet-5-5`) marks it `validator=substitution`, or (ii) the DO makes it an exact bank key (the question text becomes its own `key` in `config/answers.md`, or an alias).
+(c) Until (i) or (ii), an `ok~bank` fill blocks submit like a `proposed` row; the form is left for DO review.
+(d) Fuzzy rule unchanged: key tokens <= 1.5x question tokens and shared tokens >= 50% of each side.
+
+**Rationale:** Fail closed on a match the code cannot prove is the same question. The reviewer path or an exact key clears it with a human or model judgment on the specific question.
+
+**Tradeoffs:** Many dropdown and basic fills will block submit until keys are made exact. Note: `answers.md` rows have no note field, so there is no mark slot for a fuzzy fill; until the mark location is defined, route (ii) is the operative clearance.
+
+**Revisit when:** DO rules on the default or changes the fuzzy rule; a mark slot for fuzzy fills is defined; a fuzzy fill is found wrong on a real form; or SUB-1 is built.
+
+## D-058: Bank keys confirmed for fuzzy fills on 5 jobs (Lavish review)
+
+**Timestamp:** 2026-11-10T06:32:14Z
+
+**Owner:** Decision Owner (user).
+
+**Context:** Five jobs (Verkada 5283637007, PlayStation Global 6237581004, SpaceXSI Kernels 5286869007, SpaceXSI Training 5286879007, Atomic Machines 4478735009) filled some questions via fuzzy bank keys (`ok~bank`, D-057). Live labels differed from bank keys. Review ran as one Lavish page (`data/key-review.html`, gitignored, deleted after apply).
+
+**Decision:** Decision Owner decided per item (answers as shown, no edits except as noted):
+- Confirmed as exact keys (source `you`, appended to `config/answers.md`), 5 rows:
+  - Verkada master's OR bachelor's (Yes/No): answer No (as shown). Coordinator flagged that the live wording accepts a Bachelor's and the applicant holds one; DO kept No.
+  - Verkada onsite five days per week at San Mateo: Yes.
+  - SpaceXSI "If working in the US, will you now ... sponsorship": No (both jobs).
+  - SpaceXSI "How did you hear about us?": LinkedIn (both jobs).
+  - Atomic "Are you legally allowed to work in the United States?": Yes.
+- Skipped: SpaceXSI "Full Legal Name in Native Language" (no bank value; stays unknown, required-empty 1 on both SpaceXSI jobs).
+- Stale proposed rows kept (no removal): Atomic current location (bank alias covers it); SpaceXSI Kernels preferred coding language (not bank-covered; still proposed).
+
+**Counts:** `config/answers.md` 94 -> 99 rows. `data/unknowns.md` unchanged (9 rows). Conflicts: 0. Backup taken outside repo before apply.
+
+**Verification (headless `open`, one run, 5 tabs; never submitted):**
+- Verkada: required-empty 0; unanswered 0; ok~bank 0; proposed used 0; bank-only eligible YES (gender uses exact key with approximate option, `ok~`).
+- PlayStation: required-empty 0; unanswered 0; ok~bank 0; proposed used 0; bank-only eligible YES.
+- SpaceXSI Kernels: required-empty 1 (native name); ok~bank 0; proposed used 1 (preferred coding language); bank-only eligible NO.
+- SpaceXSI Training: required-empty 1 (native name); ok~bank 0; bank-only eligible NO.
+- Atomic: required-empty 0; unanswered 0; ok~bank 0; proposed used 0 (bank alias); bank-only eligible YES.
+- `pytest -q`: 92 passed.
+
+**Rationale:** Exact keys make the matched questions bank-only (D-045, D-057 (b)(ii)). Native-name answer not guessed (no bank value).
+
+**Revisit when:** Native-name answer is provided (then re-run the two SpaceXSI jobs); preferred coding language row is needed for submit; the Verkada master's answer proves wrong on a real form; the `open` run rewrote `data/applications.md` recorded timestamps (already happened; no content change).
+
+## D-059: Five jobs submitted manually by DO; tracker and bank corrected; submit code on hold
+
+**Timestamp:** 2026-11-10T06:49:30Z
+
+**Owner:** Decision Owner (user).
+
+**Context:** DO submitted all five D-058 jobs himself on 2026-11-10 (Verkada 5283637007, PlayStation Global 6237581004, SpaceXSI Kernels 5286869007, SpaceXSI Training 5286879007, Atomic Machines 4478735009). The tool did not submit any of them. Tracker still showed `prefilled`.
+
+**Decision:**
+- `data/applications.md`: the 5 rows set to `submitted` (one row per URL; date column unchanged, it holds the prefill timestamp only).
+- `config/answers.md`: Verkada master's-or-bachelor's key (D-058) answer changed No -> Yes, source `you`, per DO. This amends D-058 for that row only. Live label normalizes to the bank key exactly (checked against board API). SpaceXSI "Full Legal Name in Native Language (e.g. Chinese Characters, Cyrillic, Farsi etc)" added as exact key, answer = applicant full legal name (value kept in gitignored `config/answers.md`), source `you`; it normalizes to the live label on both SpaceXSI jobs.
+- `data/unknowns.md`: the two SpaceXSI native-name `unanswered` rows removed (now banked).
+- Submit code is not started. Per DO, no `open`, `refill`, or live-browser work for these jobs.
+- Coordinator default: DO manual submits do not count toward the "first 3 submissions need Decision Owner approval" rule in SUB-1 (the rule counts tool submissions only).
+
+**Rationale:** Tracker and bank must match what was actually submitted so later runs do not treat submitted jobs as open and so the native-name answer is bank-only.
+
+**Revisit when:** The submit gate is built (SUB-1), or the DO wants manual submits counted toward the first-3 approval rule.

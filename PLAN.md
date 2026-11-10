@@ -16,8 +16,10 @@ Lean Greenhouse tool, built in milestones:
   and logs it to `data/unknowns.md` as `proposed`. Decision Owner promotes it by
   setting `confirmed`; only confirmed answers are reused (D-027). Free-response
   questions are answered from `config/short_form_answers.md` by header lookup,
-  tailored to the job, and logged as `proposed` (D-028). A validator model checks
-  proposed answers as a quality pass; it is not a submit gate (D-041, D-045, VAL-1).
+  tailored to the job, and logged as `proposed` (D-028). A tailored free response
+  counts as bank for submit only if a reviewer marks it `validator=substitution`
+  (simple name/title/role swap; D-055, VAL-2). A validator model checks proposed
+  answers as a quality pass; it is not a submit gate (D-041, D-045, VAL-1).
 - **M4.** Guardrails: cap jobs read and prefilled per run; denylist of
   high-value companies that are never applied to.
 - **M5.** Run on cron with no input; emit a one-line summary (jobs prefilled,
@@ -26,9 +28,10 @@ Lean Greenhouse tool, built in milestones:
   decided; interactive submit (D-040 gate, SUB-1, SUB-2, SUB-3) is separate work.
 
 "Applied" in M5 means prefilled and ready for review. Submit is gated (D-040,
-amended by D-045): every answer filled must come from the answer bank or
-DO-confirmed unknowns, with no agent-generated answer; the rest of the gate must
-pass in full; otherwise the human submits.
+amended by D-045 and D-055): every answer filled must come from the answer bank,
+DO-confirmed unknowns, or a tailored free response marked `validator=substitution`;
+no other agent-generated answer; the rest of the gate must pass in full; otherwise
+the human submits.
 
 Simplicity first; target about 1,000 lines of source.
 
@@ -95,7 +98,8 @@ Greenhouse form (FRM-1); not implemented. 92 tests pass. Trim is L6.
   rerun loop on one board: every unknown has a logged `proposed` row and is
   filled before review; only `confirmed` rows are reused; unresolved items
   reported (D-027). Free-response questions get a tailored `proposed` row from
-  `config/short_form_answers.md` (D-028).
+  `config/short_form_answers.md` (D-028); the reviewer marks each tailored row
+  `substitution` or `generated` (D-055).
 - M4: per-run caps and denylist enforced in code, values from config; verified
   independently (GRD-4) before M4 is marked Done.
 - M5: cron run completes without input and writes one summary line to
