@@ -28,9 +28,11 @@ import yaml
 from .answers import (
     Planned,
     Question,
+    bank_key,
     closest_option,
     custom_questions,
     load_bank,
+    load_short_form,
     page_question,
     plan_answers,
 )
@@ -61,6 +63,8 @@ _START_PAGES = ("about:blank", "chrome://newtab/", "chrome://new-tab-page/")
 _MAC_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 # Answer bank (user data, git-ignored) and generated list of unbanked questions.
 ANSWERS_PATH = PROJECT_ROOT / "config" / "answers.md"
+# Free-response answers for textarea/text questions (matched by ``### Q:`` header).
+SHORT_FORM_PATH = PROJECT_ROOT / "config" / "short_form_answers.md"
 UNKNOWNS_PATH = PROJECT_ROOT / "data" / "unknowns.md"
 # Local log of prefilled jobs; the owner edits status to "submitted" by hand.
 APPLICATIONS_PATH = PROJECT_ROOT / "data" / "applications.md"
@@ -84,6 +88,7 @@ _OPEN_GAP_SECONDS = 10
 DEFAULT_QUERY = "Software Engineer"
 # Profile keys the preflight reports on (values are never printed).
 _PROFILE_KEYS = ("first_name", "last_name", "email", "phone", "city")
+_LOCATION_KEYS = ("candidate-location", "country", "state")
 
 
 def _load_yaml_mapping(path: Path, label: str) -> Mapping[str, Any]:
@@ -213,7 +218,7 @@ def _question_counts(job: Any) -> Dict[str, int]:
 def _inspect(url: str) -> Dict[str, Any]:
     job = fetch_greenhouse_job(url)
     questions = custom_questions(job.payload)
-    answered, unknown = _plan(questions, _answer_layers(job.job_url))
+    answered, unknown = _plan(questions, _answer_layers(job.job_url), _free_answers())
     _write_unknowns(job.job_url, unknown)
     print(
         f"unknowns: {UNKNOWNS_PATH} ({len(questions)} questions, "
@@ -327,6 +332,10 @@ def _answer_layers(job_url: str) -> List[Dict[str, str]]:
     return [load_bank(ANSWERS_PATH), confirmed, this_job]
 
 
+def _free_answers() -> Dict[str, str]:
+    return load_short_form(SHORT_FORM_PATH)
+
+
 def _selectable(planned: Planned, question: Question) -> bool:
     """Every chosen value is (or closely matches) a page option; unknown options pass."""
     if planned.kind not in ("select", "multi") or not question.options:
@@ -335,12 +344,16 @@ def _selectable(planned: Planned, question: Question) -> bool:
 
 
 def _plan(
-    questions: Sequence[Question], layers: Sequence[Mapping[str, str]]
+    questions: Sequence[Question],
+    layers: Sequence[Mapping[str, str]],
+    free: Mapping[str, str] = {},
 ) -> Tuple[List[Planned], List[Tuple[Question, str]]]:
     """Answer each question from the first layer whose answer resolves to a page option.
 
     A bank answer that matches no option falls through to the next layer instead of
-    becoming a ``mismatch`` (the bank still wins whenever it resolves).
+    becoming a ``mismatch`` (the bank still wins whenever it resolves). After the
+    bank layers, ``free`` (short-form answers) applies to text/textarea only, with a
+    strict key match (plain ratio), so a header naming another company does not fill.
     """
     answered: List[Planned] = []
     unknown: List[Tuple[Question, str]] = []
@@ -348,17 +361,27 @@ def _plan(
         if not question.kind:
             unknown.append((question, "unsupported type"))
             continue
+        found: Optional[Planned] = None
         tried = False
         for layer in layers:
-            if not layer.get(question.key):
+            key = bank_key(question.key, layer)
+            if key is None:
                 continue
             tried = True
-            planned, _ = plan_answers([question], layer)
+            planned, _ = plan_answers([question], {question.key: layer[key]})
             if planned and _selectable(planned[0], question):
-                answered.append(planned[0])
+                found = planned[0]
                 break
-        else:
+        if found is None and question.kind in ("text", "textarea"):
+            key = bank_key(question.key, free, strict=True)
+            if key is not None:
+                tried = True
+                planned, _ = plan_answers([question], {question.key: free[key]})
+                found = planned[0] if planned else None
+        if found is None:
             unknown.append((question, "answer not in options" if tried else "no answer"))
+        else:
+            answered.append(found)
     return answered, unknown
 
 
@@ -796,9 +819,14 @@ def _prefill(page: Any, job_url: JobUrl, job: Any, profile: Mapping[str, Any], r
     statuses: Dict[str, str] = dict(fill_profile(page, profile))
     statuses["resume"] = upload_resume(page, resume_pdf)
     for name, status in statuses.items():
+        # Location/country/state "missing" only means the profile step found no control
+        # under its label; the bank or page fill below reports the real result for it.
+        if status == "missing" and name in _LOCATION_KEYS:
+            continue
         print(f"{name}: {status}")
     bank = _answer_layers(job.job_url)
-    planned, unknown = _plan(custom_questions(job.payload), bank)
+    free = _free_answers()
+    planned, unknown = _plan(custom_questions(job.payload), bank, free)
     bank_status = fill_answers(page, planned)
     # Live scan after fills: anything not handled above (API omits some DOM questions).
     handled = {"first_name", "last_name", "email", "phone", "candidate-location", "resume"}
@@ -814,7 +842,7 @@ def _prefill(page: Any, job_url: JobUrl, job: Any, profile: Mapping[str, Any], r
         )
         if not item["empty"]:
             continue
-        page_planned, page_missed = _plan([question], bank)
+        page_planned, page_missed = _plan([question], bank, free)
         for key, status in fill_answers(page, page_planned).items():
             print(f"{key}: {status}")
         page_unknown += page_missed

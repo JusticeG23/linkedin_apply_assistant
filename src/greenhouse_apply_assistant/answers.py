@@ -32,6 +32,38 @@ _KINDS = {
 _SEPARATOR = " ; "
 _UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 _MIN_SCORE = 60
+_KEY_MIN_SCORE = 90  # bank key vs question label (token_set_ratio)
+_KEY_MARGIN = 5  # best fuzzy key must beat the runner-up by this much
+# Equivalent "no answer / decline" option wordings (normalized).
+_DECLINE = frozenset(
+    {
+        "i don't wish to answer",
+        "i do not wish to answer",
+        "decline to self identify",
+        "decline to self-identify",
+        "decline to answer",
+        "prefer not to say",
+        "prefer not to answer",
+        "i choose not to disclose",
+    }
+)
+# Label fragments that never fuzzy-match a bank key (exact match still applies).
+_NO_FUZZY = ("address", "zip", "postal", "social security", "ssn", "passport", "government",
+             "national id", "tax", "bank", "routing", "account", "card", "payment")
+# Live label key -> bank key, for wordings the fuzzy matcher misses (normalized keys).
+_ALIASES = {
+    "are you a veteran or active member of the united states armed forces": "veteran status",
+    "veteranstatus": "are you a protected veteran",
+    "i identify my ethnicity as": "race",
+    "i have a physical disability, or have a history/record of having a disability": "do you have a disability",
+    "portfolio url (github, tableau, etc": "portfolio website",
+    "privacy notice acknowledgement": "personal information policy",
+    "what is your preferred pronoun": "what are your personal pronouns",
+    "linkedin url": "linkedin profile url",
+    "do you need, or will you need in the future, any immigration-related support or sponsorship from earnin in order to begin or continue employment with earnin": "will you now or in the future require sponsorship for employment visa status",
+}
+_SHORT_HEADER = re.compile(r"^#{2,4}\s*Q:\s*(.+?)\s*$")
+_SHORT_PLACEHOLDER = "Answer"  # unfilled template answer in config/short_form_answers.md
 
 
 @dataclass(frozen=True)
@@ -64,6 +96,10 @@ def closest_option(answer: str, options: Sequence[str]) -> Optional[str]:
     """Option label closest to ``answer`` (score >= _MIN_SCORE), else None."""
     if not options:
         return None
+    if normalize_key(answer) in _DECLINE:
+        for option in options:
+            if normalize_key(option) in _DECLINE:
+                return option
     if process is not None:
         hit = process.extractOne(answer, list(options), scorer=fuzz.WRatio)
         label, score = (hit[0], hit[1]) if hit else (None, 0)
@@ -71,6 +107,31 @@ def closest_option(answer: str, options: Sequence[str]) -> Optional[str]:
         label = max(options, key=lambda o: difflib.SequenceMatcher(None, answer.lower(), o.lower()).ratio())
         score = 100 * difflib.SequenceMatcher(None, answer.lower(), label.lower()).ratio()
     return label if label is not None and score >= _MIN_SCORE else None
+
+
+def bank_key(key: str, layer: Mapping[str, str], strict: bool = False) -> Optional[str]:
+    """Layer key for a normalized question label: exact, alias, else one clear fuzzy match.
+
+    Fuzzy: token_set_ratio >= _KEY_MIN_SCORE over keys with a non-empty answer; rank by
+    plain ratio. Keys within _KEY_MARGIN of the best must share its answer, else no
+    match (fail closed). Labels under 3 words are never fuzzy (``State`` would match
+    any longer key containing it). ``strict`` uses plain ratio instead of token_set, so
+    ``Why do you want to join xAI?`` does not match a ``... Figma?`` header.
+    """
+    if layer.get(key):
+        return key
+    alias = _ALIASES.get(key)
+    if alias and layer.get(alias):
+        return alias
+    if fuzz is None or any(term in key for term in _NO_FUZZY) or len(key.split()) < 3:
+        return None
+    scorer = fuzz.ratio if strict else fuzz.token_set_ratio
+    hits = [k for k in layer if layer[k] and scorer(key, k) >= _KEY_MIN_SCORE]
+    ranked = sorted(((fuzz.ratio(key, k), k) for k in hits), reverse=True)
+    if not ranked:
+        return None
+    near = {layer[k] for score, k in ranked if ranked[0][0] - score < _KEY_MARGIN}
+    return ranked[0][1] if len(near) == 1 else None
 
 
 def load_bank(path: Path) -> Dict[str, str]:
@@ -91,6 +152,39 @@ def load_bank(path: Path) -> Dict[str, str]:
         if key and key != "key":
             bank[key] = cells[1]
     return bank
+
+
+def load_short_form(path: Path) -> Dict[str, str]:
+    """Free-response answers: normalized ``### Q:`` text -> answer (text after ``A:``).
+
+    The answer runs to the next header. The first header for a question wins; the
+    unfilled ``Answer`` template is skipped. Used only for text/textarea controls.
+    """
+    if not path.is_file():
+        return {}
+    entries: Dict[str, str] = {}
+    key: Optional[str] = None
+    body: List[str] = []
+
+    def close() -> None:
+        if key is None:
+            return
+        answer = "\n".join(body).strip()
+        if answer.startswith("A:"):
+            answer = answer[2:].strip()
+        if answer and answer != _SHORT_PLACEHOLDER:
+            entries.setdefault(key, answer)
+
+    for line in path.read_text(encoding="utf-8").splitlines():
+        header = _SHORT_HEADER.match(line)
+        if header or line.startswith("#"):
+            close()
+            key = normalize_key(header.group(1)) if header else None
+            body = []
+        elif key is not None:
+            body.append(line)
+    close()
+    return entries
 
 
 def custom_questions(payload: Mapping[str, Any]) -> List[Question]:
@@ -153,6 +247,22 @@ def page_question(item: Mapping[str, Any]) -> Question:
     )
 
 
+def _yes_no_option(answer: str, question: Question) -> Optional[str]:
+    """Yes/No on a sponsorship question whose options are descriptive -> the one option.
+
+    ``No`` -> the option saying it does not require sponsorship; ``Yes`` -> the one saying
+    it requires it. Any other question, or not exactly one such option, gives None.
+    """
+    if "sponsor" not in question.key or answer.casefold() not in ("yes", "no"):
+        return None
+    if answer.casefold() == "no":
+        hits = [o for o in question.options if re.search(r"not require", o, re.I)]
+    else:
+        hits = [o for o in question.options
+                if re.search(r"\brequires?\b", o, re.I) and not re.search(r"\bnot\b", o, re.I)]
+    return hits[0] if len(hits) == 1 else None
+
+
 def plan_answers(
     questions: Sequence[Question], bank: Mapping[str, str]
 ) -> Tuple[List[Planned], List[Tuple[Question, str]]]:
@@ -174,7 +284,7 @@ def plan_answers(
             by_fold = {option.strip().casefold(): option for option in question.options}
             values: List[str] = []
             for part in answer.split(_SEPARATOR):
-                label = by_fold.get(part.strip().casefold())
+                label = by_fold.get(part.strip().casefold()) or _yes_no_option(part.strip(), question)
                 approx = approx or label is None
                 values.append(label or part.strip())
             if question.kind == "select" and len(values) != 1:
