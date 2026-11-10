@@ -1,6 +1,6 @@
 # Project Plan
 
-Last updated: 2026-11-09
+Last updated: 2026-11-10
 
 ## Objective
 
@@ -76,7 +76,7 @@ answer bank, criteria YAML. Generated: `data/unknowns.md`, `data/applications.md
 | M2 | Done (2026-11-08) | `search --family` (SRCH-1b, `config/role_families.md`); `discover` family targeting not built. SRCH-1a Done (`search`) |
 | M3 | Done (2026-11-09) | none. AGT-1, AGT-3, AGT-4 Done; AGT-5 dropped (obsolete). Consolidation CON-1 Done (D-036). Runbook `config/worker-loop.md` |
 | M4 | Done (2026-11-09) | none. GRD-4 Done (`artifacts/archive/grd-4-report.md`; plain `discover` not refused, D-038; `open` AttributeError root cause open). Caps in `config/guardrails.yaml` (GRD-1, GRD-3; D-033); denylist GRD-2 |
-| M5 | In progress | SUM-1 Done (2026-11-09). CRON-1 Ready: prefill only; scheduler to confirm (D-039 D); not installed |
+| M5 | In progress | SUM-1 Done (2026-11-09). CRON-1 In progress: launchd daily 09:00 installed (D-051), prefill only; last scheduled run 2026-11-09 17:00Z exit 2 (TimeoutError), cause open |
 
 
 Live runs 2026-11-08 (headless, never submitted): verkada `required-empty: 0`;
@@ -122,10 +122,9 @@ submits is out of scope unless the open question below is decided.
   (D-033, `max_read` 50; Decision Owner to confirm the value). Was: Code
   has no "jobs read" count per run; only `discover --filter --limit` (prefill-side
   cap, default 5) exists. Not invented; set a value or define what "read" means.
-- **Scheduled runner.** Owner: Decision Owner. Status: Open. Scheduler may be an
-  agent (D-026); Coordinator recommends macOS launchd (D-039 D). Decision Owner
-  confirms before install (CRON-1). Email access confirmed by D-042 (`one` Gmail,
-  restricted).
+- **Scheduled runner.** Owner: Decision Owner. Status: Decided (D-051). Scheduler may be an
+  agent (D-026); macOS launchd chosen and installed (D-051). Email access confirmed by D-042 (`one` Gmail,
+  restricted; scope D-052).
 
 ## Reference
 

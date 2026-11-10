@@ -1,6 +1,6 @@
 # Project Tasks
 
-Last updated: 2026-11-09
+Last updated: 2026-11-10
 
 Priority: P1 do next, P2 do soon, P3 later or optional. Work is grouped by
 milestone (see `PLAN.md`). Within each milestone: In progress, Blocked, Ready,
@@ -112,11 +112,13 @@ None.
 
 ## M5 — Unattended cron run with one-line summary
 
-Status: In progress. SUM-1 Done (2026-11-09: live `run` exit 0, row in `data/runs.md`). CRON-1 Ready: prefill only; scheduler not chosen; nothing installed. "Applied" means prefilled and ready for review. Open question on cron submit: `PLAN.md`.
+Status: In progress. SUM-1 Done (2026-11-09: live `run` exit 0, row in `data/runs.md`). CRON-1 In progress: launchd job installed (D-051). "Applied" means prefilled and ready for review. Open question on cron submit: `PLAN.md`.
 
 ### In progress
 
-None.
+| ID | Pri | Task | Owner | Depends on | Acceptance | Blocker / Next |
+| --- | --- | --- | --- | --- | --- | --- |
+| CRON-1 | P3 | Scheduled run with no input: non-interactive, no Enter wait, headless, prefill only, bounded by GRD-1/GRD-3 caps and GRD-2 denylist. Schedule per D-039 D: daily 09:00 local; summary to `data/runs.md`. Launchd `com.greenhouse-assistant.run` installed (D-051): `run --family data_engineer`, log `data/run.log`. | Worker | SUM-1 (Done) | Scheduled run completes with no prompt and exit status reported. Scheduler confirmed by Decision Owner before install. | Verified 2026-11-10: job loaded, 09:00 schedule, args correct, `data/runs.md` kickstart row 2026-11-09 09:10Z. Not Done: scheduled run 2026-11-09 17:00Z exit 2, `TimeoutError: Locator.click`, prefilled 0 (`data/run.log`); cause not found. Next: read the 2026-11-10 17:00Z run result; if it fails again, investigate. |
 
 ### Blocked
 
@@ -124,9 +126,7 @@ None.
 
 ### Ready
 
-| ID | Pri | Task | Owner | Depends on | Acceptance |
-| --- | --- | --- | --- | --- | --- |
-| CRON-1 | P3 | Scheduled run with no input: non-interactive, no Enter wait, headless, prefill only, bounded by GRD-1/GRD-3 caps and GRD-2 denylist. Schedule per D-039: daily at 09:00 local; search "Software Engineer" only; summary to `data/runs.md`. Scheduler not chosen: Coordinator recommends macOS launchd (user-session agent; Chrome profile is per user); Decision Owner confirms before install. Not installed. Submit not needed (SUB-* only for submit). | Worker | SUM-1 (Done) | Scheduled run completes with no prompt and exit status reported. Scheduler confirmed by Decision Owner before install. |
+None.
 
 ### Done
 
@@ -140,7 +140,7 @@ None.
 
 | ID | Pri | Task | Owner | Depends on | Acceptance | Blocker / Next |
 | --- | --- | --- | --- | --- | --- | --- |
-| SUB-2 | P3 | Greenhouse security code via Gmail (`one` skill) for the submit step (D-042): newest Greenhouse message only; sender and subject checked; code used once and never stored or logged | Worker | none (access confirmed by D-042; `one` setup per skill) | Returns the code for one submit step; nothing written to disk, logs, or tracker; no other Gmail content read. Tested with a stub, not a real code send. | Partial (`artifacts/sub-2-email-code.md`): Gmail `operational` via `one` (Node v26.13.0); sender `no-reply@us.greenhouse-mail.io`, subject `Security code for your application to <Company>`. Code-extraction regex untested (no recent email). Gmail connection has `full` access; D-042 read-only limit is procedural only; Decision Owner decision pending. Next: at first real submit trigger (or DO-approved test send), run Test steps, record length-only PASS/FAIL. |
+| SUB-2 | P3 | Greenhouse security code via Gmail (`one` skill) for the submit step (D-042): newest Greenhouse message only; sender and subject checked; code used once and never stored or logged | Worker | none (access confirmed by D-042; `one` setup per skill) | Returns the code for one submit step; nothing written to disk, logs, or tracker; no other Gmail content read. Tested with a stub, not a real code send. | Partial (`artifacts/sub-2-email-code.md`): Gmail `operational` via `one` (Node v26.13.0); sender `no-reply@us.greenhouse-mail.io`, subject `Security code for your application to <Company>`. Code-extraction regex untested (no recent email). Gmail connection has `full` access; D-042 read-only limit is procedural only. D-052: stays `full` for now; read-only needs a new consent the DO completes in the browser; old key `live::gmail::default::eaff0c42e9464af3a8bb52de3784192d` stays until the DO approves deletion. Next: at first real submit trigger (or DO-approved test send), run Test steps, record length-only PASS/FAIL. |
 
 ### Blocked
 
@@ -162,6 +162,7 @@ None.
 
 | ID | Outcome |
 | --- | --- |
+| ADDR-1 | Street address (D-050): `street_address` and `postal_code` in `config/applicant.yaml` (gitignored; placeholders in `applicant.example.yaml`); `open` fills address and ZIP questions via `answers.py` `profile_address`. Verified live: `open --headless` on EarnIn 8335327 ("What is your primary mailing address?") `ok`, `unanswered` 0, `required-empty` 0; `inspect` 13 of 13 answered; `pytest -q` 92 pass. No real street address in tracked files. `AGENTS.md` PII bullet stale (see D-050). |
 | CFG-1 | Global opencode config (outside repo): no progress pings, one consolidated worker result, Haiku-pinned subagents. |
 | CON-1 | Consolidation (D-036, `config/worker-loop.md` section 6), 2026-11-09. `confirmed` rows: 0, nothing moved. `config/answers.md` 28 rows before and after (backup outside repo). `data/unknowns.md` 41 rows before and after (36 `proposed`, 5 `unanswered`; no change). Conflicts: none. Artifacts archived (9) with dispositions. Runbook moved to `config/worker-loop.md`. Decision D-037 recorded. `PLAN.md` M3 row updated. |
 | REV-1 | Lavish review (D-039, 2026-11-09). A-D recorded (denylist and caps confirmed unchanged; D-038 kept; M5 schedule chosen, nothing installed). E: 38 proposed rows confirmed and moved to `config/answers.md` (bank 28 → 65: 37 appended, 1 changed: key `gender`); 2 proposed rows skipped and 1 unanswered row kept (`data/unknowns.md` 41 → 3 rows). No conflicts. |

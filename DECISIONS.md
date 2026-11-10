@@ -1023,7 +1023,7 @@ Open for Decision Owner: resume text may hold a street address or phone. Project
 
 ## D-044: Validator defaults (VAL-1): model, input, result recording
 
-**Status:** Submit-gate line (`high` and `validator=accept|revised`) superseded by D-045 (2026-11-09T09:02:45Z). Model, input and recording still apply.
+**Status:** Submit-gate line (`high` and `validator=accept|revised`) superseded by D-045 (2026-11-09T09:02:45Z). Model, input and recording still apply. Input rule "drop street address" (and suite/apt lines) superseded by D-050 (2026-11-10T05:36:29Z): street address may be sent.
 
 **Timestamp:** 2026-11-09T08:48:00Z
 
@@ -1133,3 +1133,112 @@ Open for Decision Owner: resume text may hold a street address or phone. Project
 **Revisit when:** DO reviews the `impersonated` rows and purges or confirms them (then change their source); or submit is built (D-040/D-045 gate must then exclude `impersonated` rows).
 
 **Iteration 2 (2026-11-09, worker):** added aliases `linkedin url` -> `linkedin profile url` and EarnIn immigration label -> `will you now or in the future require sponsorship for employment visa status`; refill drops unknown rows the live form already holds. Refill: itD unanswered 5->4 (linkedin url filled); EarnIn 8335327 required-empty 2->1 (immigration select shows No via CDP); Box required-empty 1->1 (PII city/zip row left open). Submit not clicked; window left open.
+
+## D-049: Employment-history hard rule; impersonated answers promoted to confirmed
+
+**Status:** Active.
+
+**Timestamp:** 2026-11-10T05:01:52Z
+
+**Owner:** Decision Owner (user).
+
+**Context:** Decision Owner: the applicant has only ever worked at Amazon. Employment-history questions about other companies were answered from scattered bank rows, and `impersonated` rows (D-048 (e)) were unreviewed.
+
+**Decision:**
+- (a) Hard rule: an employment-history question about a named company ("have you ever been employed at X", "have you previously worked for X", "are you a current or former employee of X", "have you worked with X before (employment history)") is answered **No** when X is not Amazon, and **Yes** when X is Amazon/AWS. Several companies: all Amazon -> Yes; none Amazon -> No; mixed -> fall through. Applied in `cli._plan` before any bank layer, via `answers.py` `employment_history_option` (select/multi only; the pattern is the code constant; employer fact mirrors `config/applicant.yaml` `employment.employers_ever_worked: [Amazon]`). Not triggered by previously applied, referral, relatives, non-compete/restrictions, current-employer questions (bank), work authorization, or "with us". Ambiguous -> bank.
+- (b) The 10 `impersonated` rows in `config/answers.md` are promoted to source `you` (DO-confirmed). Backup: `/private/var/folders/gg/6m80srtj76321mfpxhh6l8wc0000gn/T/opencode/answers-backup-20261110T050015Z/answers.md`. Supersedes the "must not count as DO-confirmed" caveat in D-048 (e) for those rows only; other D-048 caveats stand.
+
+**Rationale:** Deterministic rule removes a class of wrong answers the bank could not cover for every company name; promotion clears the review backlog the DO already approved.
+
+**Tradeoffs:** Rule is pattern-based; a new phrasing falls through to the bank (fail closed), so coverage can lag. Promoted rows are not re-reviewed.
+
+**Revisit when:** DO's employment history changes (update the rule and `applicant.yaml`); a false positive appears in an `open` run; or the wording of employment questions changes.
+
+## D-050: Street address and ZIP may be used by agents and sent to the LLM (M5/PII)
+
+**Status:** Active.
+
+**Timestamp:** 2026-11-10T05:36:29Z
+
+**Owner:** Decision Owner (user). Gives the address decision explicitly; supersedes the street-address parts of the PII rules in `AGENTS.md`, D-044 and `config/worker-loop.md` section 5 (see Decision).
+
+**Context:** Live Greenhouse forms ask for a mailing address (EarnIn 8335327, "What is your primary mailing address?", required). Previous rules left it for the DO, which blocked submit. DO instructed agents may handle the street address.
+
+**Decision:**
+(a) Agents may use the street address and send it to the LLM. Value lives only in `config/applicant.yaml` (gitignored) as `street_address` and `postal_code`; `config/applicant.example.yaml` holds placeholders only.
+(b) `open` fills address questions from profile (`answers.py` `profile_address`, before bank layers): label `address`, `street address`, `address line 1` -> street; `mailing address`, `home address`, `current address`, `what is your (primary) (mailing) address` -> `street, city, state postal`; `zip`, `zip code`, `postal code`, `zip/postal code` -> postal. Exact normalized label only; any part missing falls through to the bank.
+(c) The resume sanitizer in `config/worker-loop.md` section 7 no longer drops street or suite/apt lines. Email, phone, URL lines are still dropped.
+(d) Still prohibited: SSN and government IDs, payment card or bank details, passwords, latitude and longitude. Unchanged.
+
+**Rationale:** Matches DO instruction; the real mailing address is needed for required fields and the owner is the only person who can check it. Keeps the value out of Git and out of examples.
+
+**Revisit when:** DO changes the address policy; a wrong address reaches a form; or `AGENTS.md` PII bullet is updated (it still says never send street address; stale until DO decides).
+
+## D-051: Launchd daily run installed (CRON-1 scheduler): prefill only
+
+**Status:** Active. Run status: last scheduled run failed (see Context); see TASKS CRON-1.
+
+**Timestamp:** 2026-11-10T05:36:29Z
+
+**Owner:** Decision Owner (user). Scheduler confirmed by DO (D-039 D asked for confirmation before install).
+
+**Context:** D-039 D set a daily 09:00 local run and left the scheduler open. The Coordinator recommended macOS launchd. The job was installed for the user session.
+
+**Decision:**
+(a) LaunchAgent `com.greenhouse-assistant.run` (`~/Library/LaunchAgents/com.greenhouse-assistant.run.plist`): daily 09:00 local, `greenhouse-assistant run --family data_engineer`, working dir the project, stdout and stderr to `data/run.log`. Prefill only; never submits (D-046 review windows stay open).
+(b) Kickstart run: 2026-11-09 09:10Z row in `data/runs.md` (6 prefilled, required-empty 20 on that run). The 2026-11-09 17:00Z scheduled run exited 2 with `TimeoutError: Locator.click` (prefilled 0), which is recorded in `data/runs.md` and `data/run.log`. Cause not yet found; next scheduled run 2026-11-10 17:00Z.
+
+**Rationale:** Launchd is user-session; the Chrome profile is per user. DO asked for an unattended daily prefill; nothing submits.
+
+**Revisit when:** The 2026-11-10 17:00Z run fails again; the family changes; or DO wants to unload the job (`launchctl bootout gui/$(id -u)/com.greenhouse-assistant.run`).
+
+## D-052: AGENTS.md never-submit bullet matches D-045 wording; Gmail stays `full` for now
+
+**Status:** Active.
+
+**Timestamp:** 2026-11-10T05:36:29Z
+
+**Owner:** Decision Owner (user). Consent given on the Lavish review page.
+
+**Context:** D-043 set the never-submit bullet to D-040. D-045 then changed the eligibility wording to bank-only answers. The current `AGENTS.md` bullet already states the bank-only and no-agent-answer rule, but still cites D-040.
+
+**Decision:**
+(a) The never-submit bullet in project `AGENTS.md` follows D-045 wording: submit only when every answer comes from the bank or DO-confirmed rows, no agent-generated answers, and the rest of the D-040 gate passes. Until SUB-1 is built, never submit.
+(b) Gmail (`one`): the connection keeps `full` access for now. A read-only connection needs the DO to finish a new consent in the browser. Old key `live::gmail::default::eaff0c42e9464af3a8bb52de3784192d` stays until the DO approves deletion. No Gmail change made by the agent.
+
+**Rationale:** The DO confirmed the submit rule; Gmail scope change needs a browser consent only the DO can give; the old key may still be in use.
+
+**Revisit when:** SUB-1 is built or tested; the DO completes read-only consent; or the DO approves deleting the old Gmail key.
+
+## D-053: Review browsers: not closed; open pending DO approval
+
+**Status:** Active.
+
+**Timestamp:** 2026-11-10T05:36:29Z
+
+**Owner:** Decision Owner (user). Decision: leave the windows open until DO says otherwise.
+
+**Context:** The Coordinator's batch asked to close the review browsers. Check at 2026-11-10T05:36Z found Chrome processes still running with remote-debugging: `data/review-window.json` names live pid 97953 (saved 2026-11-10T05:18Z, EarnIn and other job tabs). The earlier check that they were already gone was wrong.
+
+**Decision:**
+Review windows stay open. The agent did not kill them. `data/review-window.json` is kept: it is the live pointer `refill` uses (D-048 (a)).
+
+**Rationale:** Killing a window would drop unreviewed tabs and unlanded work (AGENTS: no teardown without approval). The DO decides when to close.
+
+**Revisit when:** DO approves closing; or the windows are closed by the DO (then `review-window.json` can be removed).
+
+## D-054: AGENTS.md PII bullet amended to match D-050
+
+**Status:** Active.
+
+**Timestamp:** 2026-11-10T05:40:17Z
+
+**Owner:** Decision Owner (user). Explicit DO instruction to amend the PII bullet in project `AGENTS.md`; edits made on that instruction (also `config/agent-sop.md` lines 11 and 71, and D-044 status line).
+
+**Context:** D-050 allowed agents to use and send the street address and ZIP, but the `AGENTS.md` PII bullet still said never send street address.
+
+**Decision:** The `AGENTS.md` PII bullet now allows street address and ZIP (D-050). SSN/government IDs, payment card or bank details, passwords, latitude/longitude, and similar stay prohibited. `config/agent-sop.md` and the D-044 status line follow D-050.
+
+**Rationale:** DO instruction; removes the stale rule that blocked address fields.
+
+**Revisit when:** DO changes the address policy again.
