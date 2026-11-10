@@ -14,8 +14,9 @@ prefer simple and lean over robust.
 - Greenhouse-only. Hosted-board URLs; `my.greenhouse.io/jobs/{board}/{id}` is
   normalized to `job-boards.greenhouse.io`.
 - PII: sharing normal profile facts with an LLM is fine (name, email, city,
-  employer, etc.). Never send street address, SSN/government IDs, payment card
-  or bank details, passwords, or similar. Keep `config/applicant.yaml` out of Git.
+  employer, street address, ZIP, etc.; D-050). Never send SSN/government IDs,
+  payment card or bank details, passwords, latitude/longitude, or similar.
+  Keep `config/applicant.yaml` out of Git.
 - Tests are low priority: do not add new tests unless asked.
 - Storage: no database. Use markdown tables or CSV when something must be saved.
 - Keep it clean: delete what is not needed; avoid new abstractions and root clutter.
