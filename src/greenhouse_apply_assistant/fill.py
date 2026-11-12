@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
-from .answers import Planned, closest_option
+from .answers import Planned, closest_option, is_education
 
 
 _CONFIRM_SECONDS = 3.0
@@ -412,39 +412,47 @@ def _write(page: Any, item: Planned) -> None:
     if locator is None:
         return
     for value in item.values:
-        _choose(page, locator, value)
+        _choose(page, locator, value, exact=is_education(item.key))
 
 
-def _choose(page: Any, locator: Any, value: str) -> None:
+def _choose(page: Any, locator: Any, value: str, exact: bool = False) -> None:
     """Open the combobox and pick ``value``; typed search when it is not shown.
 
-    An exact visible option wins. Then the unfiltered menu: the closest option by
-    ``closest_option`` (same matching as the readback, so decline synonyms match).
-    Otherwise type the answer (then its first two words), wait for results, and click
-    the closest visible option.
+    An exact visible option wins. Unless ``exact``, then the unfiltered menu: the closest
+    option by ``closest_option`` (same matching as the readback, so decline synonyms
+    match). Otherwise type the answer (then its first two words), wait for results, and
+    click the closest visible option. ``exact`` (education controls) picks only an exact
+    option text; otherwise nothing is selected and the readback logs a mismatch.
     """
     locator.click()
     if _pick(page, value):
         return
     options = page.locator('[class*="select__option"]')
-    try:
-        options.first.wait_for(state="visible", timeout=1500)
-        listed = [" ".join(t.split()) for t in options.all_text_contents() if t.strip()]
-    except Exception:
-        listed = []
-    label = closest_option(value, listed) if listed else None
-    if label is not None and _pick(page, label):
-        return
+    if not exact:
+        try:
+            options.first.wait_for(state="visible", timeout=1500)
+            listed = [" ".join(t.split()) for t in options.all_text_contents() if t.strip()]
+        except Exception:
+            listed = []
+        label = closest_option(value, listed) if listed else None
+        if label is not None and _pick(page, label):
+            return
     for typed in (value, " ".join(value.split()[:2])):
         locator.fill(typed)
         try:
             options.first.wait_for(state="visible", timeout=3000)
         except Exception:
             continue
+        if exact:
+            if _pick(page, value):
+                return
+            continue
         texts = [" ".join(t.split()) for t in options.all_text_contents() if t.strip()]
         label = closest_option(value, texts)
         if label is not None and _pick(page, label):
             return
+    if exact:
+        page.keyboard.press("Escape")
 
 
 def _pick(page: Any, value: str) -> bool:

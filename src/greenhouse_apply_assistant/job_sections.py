@@ -18,6 +18,7 @@ HEADER_KINDS: dict[str, str] = {
     "what you'll do": "responsibilities",
     "what you’ll do": "responsibilities",
     "the role": "responsibilities",
+    "required": "required",
     "basic qualifications": "required",
     "minimum qualifications": "required",
     "minimum requirements": "required",

@@ -74,6 +74,11 @@ _ALIASES = {
     "location (city": "your location",
     "where are you located": "your location",
     "where are you currently located": "your location",
+    # EEO wordings (itD demographic_questions); map to existing decline rows in config/answers.md.
+    "how would you describe your gender identity": "gender identity",
+    "how would you describe your sexual orientation": "sexual orientation",
+    "how would you describe your racial/ethnic background": "racial/ethnic background",
+    "do you have a disability or chronic condition (physical, visual, auditory, cognitive, mental, emotional, or other) that substantially limits one or more of your major life activities, including mobility, communication (seeing, hearing, speaking), and learning": "do you have a disability",
     # Fuzzy matches to "country" were refused by the token-coverage gate; map the wording.
     "current country of residence": "country",
     "country of residence": "country",
@@ -411,6 +416,11 @@ def employment_history_option(question: Question) -> Optional[str]:
     return hits[0] if len(hits) == 1 else None
 
 
+def is_education(key: str) -> bool:
+    """Education control (school, degree, discipline): exact option match only, never approximate."""
+    return any(word in key for word in ("school", "university", "degree", "discipline"))
+
+
 def plan_answers(
     questions: Sequence[Question], bank: Mapping[str, str]
 ) -> Tuple[List[Planned], List[Tuple[Question, str]]]:
@@ -433,7 +443,7 @@ def plan_answers(
             values: List[str] = []
             for part in answer.split(_SEPARATOR):
                 label = by_fold.get(part.strip().casefold()) or _yes_no_option(part.strip(), question)
-                approx = approx or label is None
+                approx = approx or (label is None and not is_education(question.key))
                 values.append(label or part.strip())
             if question.kind == "select" and len(values) != 1:
                 unknown.append((question, "answer not in options"))
