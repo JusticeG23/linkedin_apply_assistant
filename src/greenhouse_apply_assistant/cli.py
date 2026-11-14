@@ -429,6 +429,31 @@ def _cell(value: str) -> str:
     return " ".join(value.split()).replace("|", "\\|")
 
 
+def _split_row(line: str) -> List[str]:
+    """Cells of one tracker table row; ``\\|`` inside a cell is an escaped pipe, not a separator."""
+    return [c.strip() for c in re.split(r"(?<!\\)\|", line.strip())][1:-1]
+
+
+def _tracked_jobs() -> Dict[Tuple[str, int], str]:
+    """(board token, job id) -> tracker status for each data/applications.md row whose url parses.
+
+    Any row counts as tracked, whatever its status text. Missing or empty file gives {}.
+    """
+    if not APPLICATIONS_PATH.is_file():
+        return {}
+    tracked: Dict[Tuple[str, int], str] = {}
+    for line in APPLICATIONS_PATH.read_text(encoding="utf-8").splitlines():
+        cells = _split_row(line)
+        if len(cells) != 7:
+            continue
+        try:
+            job = parse_job_url(cells[3])
+        except InvalidJobUrlError:
+            continue
+        tracked.setdefault((job.board_token, job.job_id), cells[6] or "(no status)")
+    return tracked
+
+
 def _record_application(
     company: str, title: str, url: str, resume: str, required_empty: int
 ) -> None:
@@ -440,7 +465,7 @@ def _record_application(
     else:
         lines = [_APPLICATIONS_HEAD, "|" + "---|" * 7]
     for index, line in enumerate(lines):
-        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip())][1:-1]
+        cells = _split_row(line)
         if len(cells) == 7 and cells[3] == url:
             lines[index] = "| " + " | ".join([fresh[0], *cells[1:4], fresh[4], fresh[5], cells[6]]) + " |"
             break
@@ -450,8 +475,8 @@ def _record_application(
     APPLICATIONS_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _table(jobs: Sequence[Any], fits: Optional[Sequence[str]] = None) -> str:
-    head = ["#", "Title", "Location", "URL"] + (["Fit"] if fits is not None else [])
+def _table(jobs: Sequence[Any], fits: Optional[Sequence[str]] = None, label: str = "Fit") -> str:
+    head = ["#", "Title", "Location", "URL"] + ([label] if fits is not None else [])
     lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     for number, job in enumerate(jobs, 1):
         cells = [
@@ -486,12 +511,26 @@ def _discover(args: argparse.Namespace) -> str:
     never submits.
     """
     search = search_board(args.url)  # list every open, non-prospect job on the board
+    # Already-tracked jobs (data/applications.md, any status) are listed as "tracked" but
+    # never fit-evaluated, prefilled or counted against --limit.
+    tracked = _tracked_jobs()
+    listed = [j for j in search.candidates if (j.board_token, j.job_id) in tracked]
+    search = replace(
+        search,
+        candidates=tuple(j for j in search.candidates if (j.board_token, j.job_id) not in tracked),
+    )
     if not args.filter:
-        table = _table(search.candidates)
+        # Status column only when some listed job is already tracked (table otherwise unchanged).
+        table = _table(
+            list(search.candidates) + listed,
+            ([""] * len(search.candidates) + ["tracked"] * len(listed)) if listed else None,
+            label="Status",
+        )
         summary = (
             f"{len(search.candidates)} open jobs on board {search.board_token} "
             f"(listing total {search.total}; {search.prospects} prospect and "
-            f"{search.unclassified} unclassified excluded)"
+            f"{search.unclassified} unclassified excluded"
+            + (f"; {len(listed)} already tracked" if listed else "") + ")"
         )
     else:
         caps = _caps(args)
@@ -501,14 +540,18 @@ def _discover(args: argparse.Namespace) -> str:
             max_read=caps["max_read"], max_matches=caps["max_prefill"],
         )
         shown = result.matches
-        table = _table([job for job, _ in shown], [fit for _, fit in shown])
+        table = _table(
+            [job for job, _ in shown] + listed,
+            [fit for _, fit in shown] + ["tracked"] * len(listed),
+        )
         reasons = ", ".join(
             f"{code}={count}" for code, count in result.rejection_reason_counts.items()
         )
         summary = (
             f"{_run_counts(caps, result.read, len(result.matches), len(shown), result.stopped)}; "
             f"{result.rejected} rejected of {len(search.candidates)} open jobs on board "
-            f"{search.board_token}; rejection reasons: {reasons or 'none'}"
+            f"{search.board_token}; {len(listed)} already tracked (not evaluated); "
+            f"rejection reasons: {reasons or 'none'}"
         )
     text = f"{table}\n\n{summary}\n"
     if args.out:
@@ -579,6 +622,16 @@ def _search(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
         getattr(args, "login_wait", LOGIN_WAIT_SECONDS),
     )
     kept, not_hosted = screen_posts(posts)  # drop rows not on job-boards before fit
+    # Drop already-tracked jobs before any cap or fit read, so they never use --max-read/--limit.
+    tracked = _tracked_jobs()
+    open_rows = []
+    already_tracked = 0
+    for result in kept:
+        fresh = tuple(j for j in result.candidates if (j.board_token, j.job_id) not in tracked)
+        already_tracked += len(result.candidates) - len(fresh)
+        if fresh:
+            open_rows.append(replace(result, candidates=fresh))
+    kept = open_rows
     criteria, context_rules = _fit_config()
     if family_terms:
         allowed = list(criteria.get("allowed_role_terms") or []) + family_terms
@@ -612,14 +665,18 @@ def _search(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
         f"{_run_counts(caps, read, len(matches), len(shown), stopped)}; "
         f"{rejected} rejected of {len(kept)} rows '{query}' at {args.location} "
         f"({len(posts)} unique results over up to {caps['max_pages']} pages; "
-        f"{not_hosted} not on job-boards dropped); rejection reasons: {reasons or 'none'}"
+        f"{not_hosted} not on job-boards dropped); {already_tracked} already tracked (skipped); "
+        f"rejection reasons: {reasons or 'none'}"
     )
     text = f"{family_line}{table}\n\n{summary}\n"
     if args.out:
         out = Path(args.out).expanduser()
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text, encoding="utf-8")
-    stats = {"query": query, "read": read, "matched": len(matches), "shown": shown, "stopped": stopped}
+    stats = {
+        "query": query, "read": read, "matched": len(matches), "shown": shown,
+        "stopped": stopped, "tracked": already_tracked,
+    }
     return text, stats
 
 
@@ -759,6 +816,17 @@ def _open(args: argparse.Namespace) -> int:
     if args.resume == ["list"]:
         print("\n".join(pdf.as_posix() for pdf in _resume_pdfs(root)))
         return 0
+    # Warn only: an explicit URL is never refused because the tracker already has it.
+    tracked = _tracked_jobs()
+    for url in args.url:
+        try:
+            seen = parse_job_url(url)
+        except InvalidJobUrlError:
+            continue
+        status = tracked.get((seen.board_token, seen.job_id))
+        if status is not None:
+            print(f"warning: {url} is already tracked in data/applications.md (status: {status})",
+                  file=sys.stderr)
     # `run --limit N` raises the cap for that run only; direct `open` uses max_prefill.
     max_prefill = getattr(args, "limit", None) or _guardrails()["max_prefill"]
     if len(args.url) > max_prefill:
@@ -1048,6 +1116,7 @@ def _run(args: argparse.Namespace) -> int:
     row: Dict[str, Any] = {
         "query": DEFAULT_QUERY, "read": 0, "matched": 0, "shown": 0, "stopped": "-",
         "prefilled": 0, "mismatches": 0, "required": 0, "unanswered": 0, "notes": "ok",
+        "tracked": 0,
     }
     code = 0
     refused = False
@@ -1063,7 +1132,7 @@ def _run(args: argparse.Namespace) -> int:
         _, stats = _search(search_args)
         row.update(
             query=stats["query"], read=stats["read"], matched=stats["matched"],
-            shown=len(stats["shown"]), stopped=stats["stopped"],
+            shown=len(stats["shown"]), stopped=stats["stopped"], tracked=stats["tracked"],
         )
         if stats["shown"]:
             # Step 2: prefill-only open; output is captured so counts can be parsed.
@@ -1106,7 +1175,7 @@ def _run(args: argparse.Namespace) -> int:
         f"{stamp} {row['query']}: read {row['read']}, matched {row['matched']}, "
         f"prefilled {row['prefilled']}, mismatches {row['mismatches']}, "
         f"required-empty {row['required']}, unanswered {row['unanswered']}"
-        f", stopped {row['stopped']}"
+        f", stopped {row['stopped']}, {row['tracked']} already tracked"
         + ("" if row["notes"] == "ok" else f"; notes: {row['notes']}")
     )
     # Step 4: one runs.md row per run, unless the browser refused before any stage.
