@@ -1,12 +1,14 @@
 """Build the Lavish review page for pending rows in data/unknowns.md (stdlib only).
 
-Usage: python3 scripts/unknowns_review.py [out.html]   (default data/unknowns-review.html)
+Usage: python3 scripts/unknowns_review.py [out.html] [--only U-022,U-023]
+       (default data/unknowns-review.html; --only limits rows to the listed IDs)
 
 Reads data/unknowns.md (source of truth) and data/applications.md (job titles). Writes one
 HTML page: pending rows (status proposed or unanswered) grouped by job, with per-row
 confirm / change / skip controls. Reads and writes no other file. Opens nothing; open the
 page with `npx -y lavish-axi <out.html>` (DO side). Promotion is a separate step (runbook 4).
 """
+import argparse
 import html
 import re
 import sys
@@ -54,7 +56,8 @@ def esc(value):
 
 
 CSS = """
-body{font:15px/1.45 -apple-system,system-ui,sans-serif;margin:24px;color:#1d1d1f;max-width:1100px}
+html,body{background:#fff;color:#1d1d1f}
+body{font:15px/1.45 -apple-system,system-ui,sans-serif;margin:24px;max-width:1100px}
 h1{font-size:22px;margin:0 0 4px}.sub{color:#666;margin-bottom:18px}
 .job{border:1px solid #d6d6db;border-radius:8px;margin:0 0 18px;padding:12px 16px}
 .job h2{font-size:16px;margin:0 0 4px}.job .url{font-size:12px;word-break:break-all;color:#555}
@@ -94,22 +97,39 @@ document.querySelector('form').addEventListener('submit', function (ev) {
 """
 
 
+# (key substring, bank-backed suggestion) for unanswered rows; pre-fills "Change to" so DO only confirms.
+SUGGEST = (
+    ("eligible to work in the location", "Yes"),
+    ("require visa sponsorship to work in the location", "No"),
+    ("expected to work from the office", "Yes"),
+    ("i identify my gender as", "I don't wish to answer"),
+    ("i identify my sexual orientation as", "I don't wish to answer"),
+    ("do you have us work authorization", "Yes"),
+    ("are you willing to work on site", "Yes"),
+    ("where did you hear about this position", "LinkedIn"),
+    ("your website url", "https://justice-garner.com"),
+    ("what is your current location", "Mountain View, CA"),
+)
+
+
 def row_html(no, cells):
     _, job, _id, key, label, kind, required, options, answer, source, note = cells
     rid = f"U-{no:03d}"
     proposed = cells[0] == "proposed" and bool(answer)
+    sug = "" if proposed else next((a for k, a in SUGGEST if k in key), "")
     warn = " warn" if ("low" in note.lower() or "validator=" in note) else ""
     choices = []
     if proposed:
         choices.append(f'<label><input type="radio" name="d-{rid}" value="confirm" checked> Confirm: <code>{esc(answer)}</code></label>')
-    default = "" if proposed else " checked"
-    choices.append(f'<label><input type="radio" name="d-{rid}" value="change"> Change to (text below)</label>')
+    default = "" if (proposed or sug) else " checked"
+    sug_tag = f' <span class="note">(suggested from bank: <code>{esc(sug)}</code>)</span>' if sug else ""
+    choices.append(f'<label><input type="radio" name="d-{rid}" value="change"{" checked" if sug else ""}> Change to (text below){sug_tag}</label>')
     choices.append(f'<label><input type="radio" name="d-{rid}" value="skip"{default}> Skip (not promoted)</label>')
     opts = [o.strip() for o in options.split(";") if o.strip()] if options else []
     dl = ""
     if opts:
         dl = f'<datalist id="opt-{rid}">' + "".join(f'<option value="{esc(o)}">' for o in opts) + "</datalist>"
-    prefill = esc(answer) if proposed else ""
+    prefill = esc(answer) if proposed else esc(sug)
     return (
         f'<tr data-id="{rid}" data-key="{esc(key)}" data-landing="answers.md: {esc(key)}">'
         f'<td class="q">{esc(label)}<div class="note">{esc(kind)}; required={esc(required)}'
@@ -125,8 +145,15 @@ def row_html(no, cells):
 
 
 def main(argv):
-    out = Path(argv[1]) if len(argv) > 1 else ROOT / "data" / "unknowns-review.html"
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out", nargs="?", default=str(ROOT / "data" / "unknowns-review.html"))
+    ap.add_argument("--only", default="", help="comma list of row IDs (U-<line>) to include")
+    args = ap.parse_args(argv[1:])
+    out = Path(args.out)
     rows = load_pending()
+    if args.only:
+        wanted = {x.strip() for x in args.only.split(",") if x.strip()}
+        rows = [(no, c) for no, c in rows if f"U-{no:03d}" in wanted]
     tracked = tracker_jobs()
     groups = {}
     for no, cells in rows:
