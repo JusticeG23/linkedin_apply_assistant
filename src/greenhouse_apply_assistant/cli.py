@@ -223,11 +223,20 @@ def _question_counts(job: Any) -> Dict[str, int]:
 
 
 def _inspect(url: str) -> Dict[str, Any]:
-    job = fetch_greenhouse_job(url)
+    """Read one public Greenhouse job and report its custom questions and planned answers.
+
+    Inputs: a hosted Greenhouse job URL. Steps: (1) fetch the job JSON over HTTP;
+    (2) plan answers from the answer banks, free answers and applicant profile;
+    (3) merge the unanswered questions into data/unknowns.md; (4) print a summary
+    line to stderr and return the job facts and question counts as a dict.
+    Side effects: writes data/unknowns.md only. No browser is opened and nothing
+    is submitted.
+    """
+    job = fetch_greenhouse_job(url)  # HTTP only; no browser
     questions = custom_questions(job.payload)
     profile = _load_yaml_mapping(_project_config_path("applicant.yaml"), "profile")
     answered, unknown = _plan(questions, _answer_layers(job.job_url), _free_answers(), profile)
-    _write_unknowns(job.job_url, unknown)
+    _write_unknowns(job.job_url, unknown)  # unanswered questions feed the review table
     print(
         f"unknowns: {UNKNOWNS_PATH} ({len(questions)} questions, "
         f"{len(answered)} answered, {sum(p.fuzzy for p in answered)} via fuzzy bank, {len(unknown)} unknown)",
@@ -465,8 +474,18 @@ def _location(payload: Mapping[str, Any]) -> str:
 
 
 def _discover(args: argparse.Namespace) -> str:
-    """Render the same-board search (or filtered) result as a markdown table."""
-    search = search_board(args.url)
+    """List open jobs on a seed job's Greenhouse board as a markdown table.
+
+    Inputs: the seed job URL; ``--filter`` applies fit criteria, context rules and
+    the denylist, adds a Fit column and keeps at most ``--limit`` matches (bounded by
+    ``--max-read``); ``--out`` also writes the table to a file.
+    Steps: (1) list the board; (2) without ``--filter`` tabulate every open
+    job, with ``--filter`` fit-evaluate postings and tabulate only the matches;
+    (3) append a summary line; (4) write ``--out`` if given and return the text.
+    Side effects: only the ``--out`` file. No browser, no application data written,
+    never submits.
+    """
+    search = search_board(args.url)  # list every open, non-prospect job on the board
     if not args.filter:
         table = _table(search.candidates)
         summary = (
@@ -559,7 +578,7 @@ def _search(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
         query, location_params(args.location), caps["max_pages"],
         getattr(args, "login_wait", LOGIN_WAIT_SECONDS),
     )
-    kept, not_hosted = screen_posts(posts)
+    kept, not_hosted = screen_posts(posts)  # drop rows not on job-boards before fit
     criteria, context_rules = _fit_config()
     if family_terms:
         allowed = list(criteria.get("allowed_role_terms") or []) + family_terms
@@ -1011,9 +1030,17 @@ def _refill(args: argparse.Namespace) -> int:
 
 
 def _run(args: argparse.Namespace) -> int:
-    """Unattended run (M5): search, headless open of the matches, one summary line.
+    """Unattended `run`: search, prefill the matches in a window left open, log one row.
 
-    Never submits. Appends one row to data/runs.md and prints the same run as one line.
+    Inputs: ``--family`` or ``--resume`` (resume PDF, required), ``--location``,
+    ``--pages``, ``--limit``, ``--max-read``, ``--profile``.
+    Steps: (1) search as `search` does; (2) if there are matches, open them with
+    `_open` (headed, detached, prefill only); (3) parse the `_open` output into
+    prefilled/mismatch/required/unanswered counts; (4) append one row to data/runs.md
+    and print the run as one line.
+    Side effects: browser windows and tabs left open for review; data/runs.md
+    (skipped when the browser refused before any stage); prefill via `_fill_form`
+    also writes data/applications.md and data/unknowns.md. Never submits.
     A login wall stops the run with notes ``login needed`` (no wait for sign-in).
     """
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%MZ")
@@ -1027,7 +1054,7 @@ def _run(args: argparse.Namespace) -> int:
     try:
         if resume is None:
             raise ValueError("give --family or --resume (the resume PDF open attaches)")
-        # Same query rules as `search`: --family gives its keywords, else DEFAULT_QUERY.
+        # Step 1: same query rules as `search`: --family gives its keywords, else DEFAULT_QUERY.
         search_args = argparse.Namespace(
             query=None, out=None, family=args.family, resume_root=args.resume_root,
             location=args.location, pages=args.pages, limit=args.limit,
@@ -1039,6 +1066,7 @@ def _run(args: argparse.Namespace) -> int:
             shown=len(stats["shown"]), stopped=stats["stopped"],
         )
         if stats["shown"]:
+            # Step 2: prefill-only open; output is captured so counts can be parsed.
             open_args = argparse.Namespace(
                 url=[job.job_url for job, _ in stats["shown"]], resume=[resume],
                 resume_root=args.resume_root, headless=False, detach=True, profile=args.profile,
@@ -1051,6 +1079,7 @@ def _run(args: argparse.Namespace) -> int:
             out = captured.getvalue()
             print(out, end="")
             print(errors.getvalue(), end="", file=sys.stderr)
+            # Step 3: counts come from the printed lines of the open run.
             row["prefilled"] = len(re.findall(r"^recorded: ", out, re.M))
             row["mismatches"] = len(re.findall(r": mismatch$", out, re.M))
             row["required"] = sum(int(n) for n in re.findall(r"^required-empty: (\d+)$", out, re.M))
@@ -1080,6 +1109,7 @@ def _run(args: argparse.Namespace) -> int:
         f", stopped {row['stopped']}"
         + ("" if row["notes"] == "ok" else f"; notes: {row['notes']}")
     )
+    # Step 4: one runs.md row per run, unless the browser refused before any stage.
     if not refused:
         cells = [stamp, row["query"], row["read"], row["matched"], row["prefilled"], row["shown"],
                  row["mismatches"], row["required"], row["unanswered"], row["stopped"], row["notes"]]
