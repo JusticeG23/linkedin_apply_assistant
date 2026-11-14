@@ -148,7 +148,7 @@ def closest_option(answer: str, options: Sequence[str]) -> Optional[str]:
 
 
 def _fuzzy_cover(question: str, bank: str) -> bool:
-    """Symmetric token coverage for a fuzzy key (D-020/D-045 safety).
+    """Symmetric token coverage for a fuzzy key (D-027/D-045 safety).
 
     token_set_ratio scores 100 when one side is a subset of the other, so a generic
     question ("are you willing to relocate") matched a long key carrying office- or

@@ -1,11 +1,10 @@
 # Company denylist
 
-Companies never discovered (`discover --filter`) or opened (`open`).
+Companies refused by `search`, `discover --filter` and `open` (D-038, D-060).
 Edit by hand: one `- Company` line per company. Optional alias in parentheses,
 e.g. `- Snap Inc. (Snapchat)`. Case, punctuation and Inc/LLC/Corp suffixes are
-ignored; close spellings match too. Keep entries short (brand name).
+ignored. Keep entries short (brand name); list subsidiary or legal names as aliases.
 
-<!-- M4 audit aliases (2026-11-08) confirmed by Decision Owner 2026-11-09 (D-039): all kept. LinkedIn alias removed (DO's criteria prefers LinkedIn). Waymo not added. Short names (Uber, Meta, Snap, Apple) match exactly, so legal/subsidiary names are listed as aliases. -->
 - Google (Alphabet) (YouTube)
 - Figma
 - OpenAI
