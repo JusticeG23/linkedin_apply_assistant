@@ -20,7 +20,7 @@ _LEGACY_FIT_MAPPINGS = {
 }
 _SCORE_ONLY_FIELDS = {"preferred_company_terms"}
 _CONTENT_FIELDS = {"max_required_yoe", "hard_gap_terms", "target_min_base"}
-_DEFAULT_CONTENT_CRITERIA = {"max_required_yoe": 5, "target_min_base": 200000}
+_DEFAULT_CONTENT_CRITERIA = {"max_required_yoe": 5, "target_min_base": 165000}
 
 # Match legacy money/experience parsing semantics.
 _MONEY_SUFFIX_BOUNDARY = r"(?![\dA-Za-z])(?!\.\d)(?!(?:\s*(?:[mM]\b|million|billion)))"

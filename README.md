@@ -40,7 +40,7 @@ each. Add `--headless` for an unattended run with no Enter wait.
 
 Also:
 - `search` (logged-in my.greenhouse.io search) and `run` (search, fit, prefill
-  matches in a window left open): `greenhouse-assistant run --family data_platform`.
+  matches in a window left open): `greenhouse-assistant run --family data_engineer` (the scheduled daily run uses the same family).
 - `refill`: fills answers saved after a run into the still-open review window.
 
 Review the open tabs and submit by hand. Nothing is submitted by the tool.

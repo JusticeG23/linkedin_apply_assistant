@@ -8,7 +8,7 @@ Never submit, never call the application POST, never click submit or continue, n
 
 | Path | Who | What |
 | --- | --- | --- |
-| `run --family FAMILY` | launchd daily 09:00 local (D-051, live per D-064; plist in `~/Library/LaunchAgents`, outside repo; prefill-only, never submits) and DO | search, fit, role gate, denylist, headed prefill, one summary line to `data/runs.md`, window left open, exit |
+| `run --family FAMILY` | launchd daily 09:00 local (`--family data_engineer`;D-051, live per D-064; plist in `~/Library/LaunchAgents`, outside repo; prefill-only, never submits) and DO | search, fit, role gate, denylist, headed prefill, one summary line to `data/runs.md`, window left open, exit |
 | `open URL... --resume X [--headless]` | DO (headed; Enter closes) or agent loop (`--headless`, no Enter) | prefill given URLs; one tab per job; records `data/applications.md` (D-022) |
 | `refill` | agent or DO after answers change | fill the still-open window (section 4) |
 

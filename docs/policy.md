@@ -52,7 +52,7 @@ Summary of live rules, tagged by decision ID. `DECISIONS.md` is canonical; if th
 
 ## Scheduling and tracking
 
-- Daily 09:00 local launchd run: prefill only; one summary line to `data/runs.md`. D-039(D), D-046, D-051, D-064.
+- Daily 09:00 local launchd run (`run --family data_engineer`): prefill only; one summary line to `data/runs.md`. D-039(D), D-046, D-051, D-064.
 - Tracker `data/applications.md`: one row per URL; statuses `prefilled`, `submitted`, `skipped`, `rejected`. Set by hand or by Gmail status read. D-022, D-061, D-062, D-064.
 - Gmail via `one`: security code read only for the submit step (Greenhouse sender and subject, newest message, never stored). D-062(1).
 - Status emails: read-only, narrow filter; tracker status and date only. D-062(2).
