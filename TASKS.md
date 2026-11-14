@@ -80,9 +80,8 @@ None.
 | ID | Pri | Task | Owner | Depends on | Acceptance |
 | --- | --- | --- | --- | --- | --- |
 | L6 | P3 | Trim source (about 2,700 lines at AUD-1, 2026-11-09; target ~1,000); re-measure first | Worker | none | Behaviour unchanged on Verkada and Pure Storage runs; optional. |
-| SKIP-1 | P1 | Skip jobs with tracker status `submitted`, `skipped` or `rejected` (D-063): key on job id from `data/applications.md`; apply in `discover`/`run` candidate selection and warn or refuse in `open` | Worker | DO go-ahead on key and scope (D-063) | Offline: jobs with those statuses never listed by `discover`/`run`; `prefilled` still eligible; `boards.`/`my.` URL forms match by id; pytest passes. |
 | TRK-1 | P2 | Daily status tracking (D-062): read-only `one` Gmail search for Greenhouse/applied-company status emails; update `data/applications.md` status (`rejected` etc.); store nothing else. Gmail auto-update supersedes by-hand status where such an email exists (D-022 as amended by D-064). | Worker | SUB-2 Gmail setup (partial), D-062 | One run updates a known row from a real email; narrow filter; no email content stored. Daily schedule per D-062. |
 
 ## Done
 
-Archived in `artifacts/archive/tasks-done.md` (44 rows, by milestone).
+Archived in `artifacts/archive/tasks-done.md` (by milestone). Latest: SKIP-1, FIX-1.

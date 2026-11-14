@@ -70,7 +70,7 @@ Index first (one row per decision, all 64 IDs). Detail blocks below for the 39 n
 | D-060 | 2026-11-10 | Denylist hand-edited by DO: high-value peers removed, Figma added | active (replaces D-025, D-035) | [↓](#d-060) |
 | D-061 | 2026-11-12 | YOE header fix; school exact-match only; EEO decline aliases; tracker statuses | active (replaces D-037) | [↓](#d-061) |
 | D-062 | 2026-11-12 | Status tracking via daily Gmail read; D-042 widened to status emails | active (replaces D-042) | [↓](#d-062) |
-| D-063 | 2026-11-12 | Gap: no skip of submitted, skipped or rejected jobs (task SKIP-1) | active | [↓](#d-063) |
+| D-063 | 2026-11-12 | Skip jobs already in `data/applications.md`: key (board, id), any status; implemented 2026-11-14 (SKIP-1) | active | [↓](#d-063) |
 | D-064 | 2026-11-13 | Audit resolutions: condensed archive; D-046 daily prefill live; D-045 substitution mark clears fuzzy fills; D-050 governs address/ZIP; D-047 no hand edits; D-022 Gmail status; cron submit "no"; date-only timestamps; `docs/policy.md` | active (amends D-022, D-045, D-046, D-047) | [↓](#d-064) |
 
 ## Detail
@@ -439,9 +439,9 @@ Index first (one row per decision, all 64 IDs). Detail blocks below for the 39 n
 ## D-063
 **Owner:** Decision Owner.
 - Context: Worker check (2026-11-12): nothing reads `data/applications.md` in `discover`, `run` or `open`. `_record_application` (`cli.py:423-441`) only upserts by exact URL. Submitted, skipped and rejected jobs can be re-surfaced and re-prefilled.
-- Decision: Gap recorded as task SKIP-1; implementation awaits DO go-ahead on key (job id) and scope (`discover`, `run`, `open`).
-- Rationale: Behaviour change; needs DO approval.
-- Revisit when: DO approves SKIP-1.
+- Decision: Any row in `data/applications.md` counts as tracked, whatever its status (status is free text). Key is (board token, job id) from the url via `parse_job_url`, so `boards.`, `job-boards.` and `my.` forms match. `discover` lists tracked jobs labelled `tracked` and does not evaluate them; `run`/`search` drop them before caps and report `N already tracked`; `open` on an explicit URL warns and proceeds. Fit-rejected jobs are not cached; they are re-scored each run so rule fixes apply. Implemented 2026-11-14 (commit `80920da`, SKIP-1); checked offline (URL forms, cap not consumed, missing file, real board), no live `run`.
+- Rationale: Stops re-surfacing and re-prefilling handled jobs; daily run's cap of 5 is not spent on them. `prefilled` rows are skipped too, so retry a job with `open <url>` or by deleting its row.
+- Revisit when: Reposts under new ids slip through, or DO wants fit rejects cached.
 
 ## D-064
 **Owner:** Decision Owner.

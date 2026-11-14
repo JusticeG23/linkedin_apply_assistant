@@ -57,7 +57,6 @@ Stop when M5 acceptance is met (unattended prefill-only run with summary), or wh
 
 - **Does the cron run ever submit?** Status: not decided; default no (prefill only). Interactive submit policy: D-045 as amended by D-064. Email security code via `one`: D-062.
 - **Validator model** `opencode/claude-sonnet-5-5` (D-044, Coordinator default). DO may revisit.
-- **SKIP-1 go-ahead:** approve job-id key and scope (`discover`, `run`, `open`) so SKIP-1 can start (D-063).
 
 ## Reference
 
