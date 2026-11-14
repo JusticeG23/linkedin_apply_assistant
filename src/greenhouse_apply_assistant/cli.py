@@ -1187,7 +1187,8 @@ def _run(args: argparse.Namespace) -> int:
             RUNS_PATH.write_text(_RUNS_HEAD + "\n|" + "---|" * 11 + "\n", encoding="utf-8")
         with RUNS_PATH.open("a", encoding="utf-8") as runs:
             runs.write("| " + " | ".join(_cell(str(c)) for c in cells) + " |\n")
-    print(line)
+    pending = sum(1 for cells in _unknowns_rows() if cells[_U_STATUS] in ("proposed", "unanswered"))
+    print(f"{line}; {pending} unknowns pending review")
     return code
 
 
