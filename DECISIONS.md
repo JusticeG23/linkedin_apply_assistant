@@ -1,8 +1,8 @@
 # Decisions and Product Constraints
 
-Last updated: 2026-11-13
+Last updated: 2026-12-02
 
-Index first (one row per decision, all 64 IDs). Detail blocks below for the 39 non-archived decisions (folded decisions are `archived; folded into D-xxx` in the index; their text is condensed in the history file). Archived decisions (condensed, IDs kept): `artifacts/archive/decisions-history.md`. Owner for all: Decision Owner. Dates: date-only UTC `YYYY-MM-DD` is the project convention (D-064; the global second-precision rule does not apply here); `n/a` = timestamp not recorded. Where a block and the index disagree, the latest amendment (D-064 and later) wins.
+Index first (one row per decision, all 72 IDs). Detail blocks below for the 47 non-archived decisions (folded decisions are `archived; folded into D-xxx` in the index; their text is condensed in the history file). Archived decisions (condensed, IDs kept): `artifacts/archive/decisions-history.md`. Owner for all: Decision Owner. Dates: date-only UTC `YYYY-MM-DD` is the project convention (D-064; the global second-precision rule does not apply here); `n/a` = timestamp not recorded. Where a block and the index disagree, the latest amendment (D-064 and later) wins.
 
 ## Index
 
@@ -34,8 +34,8 @@ Index first (one row per decision, all 64 IDs). Detail blocks below for the 39 n
 | D-024 | 2026-11-08 | Per-run prefill cap of 5 on `discover --filter` | archived; folded into D-033 | [history](artifacts/archive/decisions-history.md) |
 | D-025 | 2026-11-08 | Company denylist in `config/denylist.md` with fuzzy matching | archived; folded into D-060 | [history](artifacts/archive/decisions-history.md) |
 | D-026 | 2026-11-08 | Scheduled runner, email security code, submit boundary (open questions) | archived | [history](artifacts/archive/decisions-history.md) |
-| D-027 | 2026-11-08 | Worker always proposes answers to unknown questions; human confirms later | active (replaces D-020, D-021; row moves per D-036) | [↓](#d-027) |
-| D-028 | 2026-11-08 | Two answer classes; free response tailored from `config/short_form_answers.md` | active (submit clause set by D-045) | [↓](#d-028) |
+| D-027 | 2026-11-08 | Worker always proposes answers to unknown questions; human confirms later | active (replaces D-020, D-021; row moves per D-036; amended by D-065; status merge per D-071) | [↓](#d-027) |
+| D-028 | 2026-11-08 | Two answer classes; free response tailored from `config/short_form_answers.md` | active (submit clause set by D-045; tailoring by code-invoked LLM per D-065) | [↓](#d-028) |
 | D-029 | 2026-11-08 | Role terms gate `discover --filter` (R1 = yes) | active | [↓](#d-029) |
 | D-030 | 2026-11-09 | Logged-in `my.greenhouse.io` search with DO's own account, read-only | archived; folded into D-031 | [history](artifacts/archive/decisions-history.md) |
 | D-031 | 2026-11-09 | Search location decided by fit config, not client city screen | active (replaces D-030) | [↓](#d-031) |
@@ -51,14 +51,14 @@ Index first (one row per decision, all 64 IDs). Detail blocks below for the 39 n
 | D-041 | 2026-11-09 | Validator (stronger model) checks proposals; no longer a submit gate | archived; folded into D-044 | [history](artifacts/archive/decisions-history.md) |
 | D-042 | 2026-11-09 | Agent reads Greenhouse security code via `one` Gmail, restricted | archived; folded into D-062 | [history](artifacts/archive/decisions-history.md) |
 | D-043 | 2026-11-09 | AGENTS.md never-submit bullet updated to D-040 | archived | [history](artifacts/archive/decisions-history.md) |
-| D-044 | 2026-11-09 | Validator defaults: model, sanitized input, `accept`/`revise`/`flag` recording | active (replaces D-041; submit-gate line per D-045) | [↓](#d-044) |
-| D-045 | 2026-11-09 | Submit gate uses bank-only answers; validator is a quality pass | active (replaces D-040, D-055, D-057; amended by D-064) | [↓](#d-045) |
-| D-046 | 2026-11-09 | `run` opens headed detached review window and exits; daily 09:00 prefill-only launchd run (D-051) is live per D-064; never submits | active (amended by D-064) | [↓](#d-046) |
-| D-047 | 2026-11-09 | Review and promote flow for unknowns queue (Lavish page; promotion worker); DO no longer edits unknowns rows by hand | active (amended by D-064) | [↓](#d-047) |
+| D-044 | 2026-11-09 | Validator defaults: model, sanitized input, `accept`/`revise`/`flag` recording | superseded in part by D-071 (validator dropped; replaces D-041; submit-gate line per D-045; amended by D-065; amended by D-070: validator model Haiku) | [↓](#d-044) |
+| D-045 | 2026-11-09 | Submit gate uses bank-only answers; validator is a quality pass | active (replaces D-040, D-055, D-057; amended by D-064, D-065; answer-source conditions 1-4 and 9 superseded in part by D-071) | [↓](#d-045) |
+| D-046 | 2026-11-09 | `run` opens headed detached review window and exits; daily 09:00 prefill-only launchd run (D-051) is live per D-064; never submits | active (amended by D-064; scheduled run no longer live per D-069) | [↓](#d-046) |
+| D-047 | 2026-11-09 | Review and promote flow for unknowns queue (Lavish page; promotion worker); DO no longer edits unknowns rows by hand | active (amended by D-064, D-065, D-071) | [↓](#d-047) |
 | D-048 | 2026-11-09 | `refill`; `max_prefill` 5; fuzzy bank keys; free-response layer; impersonated rows flagged | active | [↓](#d-048) |
 | D-049 | 2026-11-10 | Employment-history hard rule (Amazon only); 10 impersonated rows promoted | active | [↓](#d-049) |
 | D-050 | 2026-11-10 | Street address and ZIP may be used by agents and sent to LLM | active | [↓](#d-050) |
-| D-051 | 2026-11-10 | Launchd daily prefill run installed (status point-in-time) | archived | [history](artifacts/archive/decisions-history.md) |
+| D-051 | 2026-11-10 | Launchd daily prefill run installed (status point-in-time) | archived; amended by D-069 (launchd dropped) | [history](artifacts/archive/decisions-history.md) |
 | D-052 | 2026-11-10 | AGENTS never-submit bullet matches D-045; Gmail stays `full` for now | active | [↓](#d-052) |
 | D-053 | 2026-11-10 | Review browsers stay open until DO approves closing | active | [↓](#d-053) |
 | D-054 | 2026-11-10 | AGENTS.md PII bullet amended to match D-050 | active | [↓](#d-054) |
@@ -68,10 +68,18 @@ Index first (one row per decision, all 64 IDs). Detail blocks below for the 39 n
 | D-058 | 2026-11-10 | Bank keys confirmed for fuzzy fills on 5 jobs | archived; folded into D-059 | [history](artifacts/archive/decisions-history.md) |
 | D-059 | 2026-11-10 | DO submitted 5 jobs manually; tracker and bank corrected; submit code on hold | active (replaces D-058) | [↓](#d-059) |
 | D-060 | 2026-11-10 | Denylist hand-edited by DO: high-value peers removed, Figma added | active (replaces D-025, D-035) | [↓](#d-060) |
-| D-061 | 2026-11-12 | YOE header fix; school exact-match only; EEO decline aliases; tracker statuses | active (replaces D-037) | [↓](#d-061) |
+| D-061 | 2026-11-12 | YOE header fix; school exact-match only; EEO decline aliases; tracker statuses | active (replaces D-037; optional-identity clause and alias use amended by D-072) | [↓](#d-061) |
 | D-062 | 2026-11-12 | Status tracking via daily Gmail read; D-042 widened to status emails | active (replaces D-042) | [↓](#d-062) |
 | D-063 | 2026-11-12 | Skip jobs already in `data/applications.md`: key (board, id), any status; implemented 2026-11-14 (SKIP-1) | active | [↓](#d-063) |
-| D-064 | 2026-11-13 | Audit resolutions: condensed archive; D-046 daily prefill live; D-045 substitution mark clears fuzzy fills; D-050 governs address/ZIP; D-047 no hand edits; D-022 Gmail status; cron submit "no"; date-only timestamps; `docs/policy.md` | active (amends D-022, D-045, D-046, D-047) | [↓](#d-064) |
+| D-064 | 2026-11-13 | Audit resolutions: condensed archive; D-046 daily prefill live; D-045 substitution mark clears fuzzy fills; D-050 governs address/ZIP; D-047 no hand edits; D-022 Gmail status; cron submit "no"; date-only timestamps; `docs/policy.md` | active (amends D-022, D-045, D-046, D-047; item 2 amended by D-069) | [↓](#d-064) |
+| D-065 | 2026-11-23 | Pivot to deterministic code pipeline; code-invoked LLM via OpenCode Zen; persistent local review server replaces Lavish; promotion by code | active (amends D-027, D-028, D-044, D-045, D-047; amended by D-066; D-067 superseded by D-068; item 5 KeepAlive amended by D-069) | [↓](#d-065) |
+| D-066 | 2026-11-23 | Consolidation (D-036 row movement, artifact row consolidation) out of scope for now; D-036 untouched; review command `greenhouse-assistant review-server`; per-decision promotion by code with backup and count check | active (amends D-065 items 4-5; D-036 untouched; review server started by hand per D-069) | [↓](#d-066) |
+| D-067 | 2026-11-23 | Airflow orchestration (local standalone, optional extra, `dags/`); DAG `greenhouse_daily` ships paused; launchd 09:00 prefill-only job untouched until DO verifies | superseded by D-068 (was: amends D-065 item 7) | [↓](#d-067) |
+| D-068 | 2026-11-25 | Airflow dropped (too heavy for a linear single-user pipeline); interface is `greenhouse-assistant daily` plus `review-server`; launchd remains the scheduler | active (supersedes D-067; items 3-4 amended by D-069) | [↓](#d-068) |
+| D-069 | 2026-11-25 | Launchd dropped: no scheduler; `daily` and `review` run by hand; installed job `com.greenhouse-assistant.run` removed by DO; `docs/launchd/` deleted | active (amends D-046, D-051, D-064 item 2, D-065 item 5, D-066, D-068 items 3-4) | [↓](#d-069) |
+| D-070 | 2026-11-25 | Validator default model Haiku (`claude-haiku-5-5`); propose stays Sonnet; both set in `config/guardrails.yaml` `models:` and overridable per run with `--model` | superseded in part by D-071 (validator model removed; propose model unchanged) | [↓](#d-070) |
+| D-071 | 2026-11-25 | Submit gate answer sources: bank (exact or fuzzy) or LLM answer with high confidence; validator dropped; statuses merged to one `open` status | active (amends D-045 answer-source conditions 1-4, 9; supersedes D-044 and D-070 in part; amends D-027, D-047 status wording) | [↓](#d-071) |
+| D-072 | 2026-12-02 | Conditional EEO self-ID: optional (not required) skipped; required gets the decline option from the bank (D-061 aliases), else blank + open row; supersedes the 2026-12-01 always-skip instruction | active (amends D-061 optional-identity clause and alias use; amends D-047 promote covered-drop for EEO rows) | [↓](#d-072) |
 
 ## Detail
 
@@ -174,6 +182,8 @@ Index first (one row per decision, all 64 IDs). Detail blocks below for the 39 n
   3. An unknown question (not in `config/answers.md` or confirmed rows in `data/unknowns.md`): the worker always proposes an answer, guessing if unsure, and fills it immediately. Best-effort guesses are marked `guess: review` in the bank. Each proposal is logged to `data/unknowns.md` with status `proposed`, source/confidence and job URL. Legal, attestation, sensitive and self-identification questions are guessed like any other, except optional personal-identity fields (D-061). Free-response and textarea questions: first match the question by meaning against `### Q:` headers in `config/short_form_answers.md` (D-028); fall back to a `low` proposal only when none matches.
   4. DO promotes a proposal by editing the answer and setting status `confirmed`. DO does not move rows between files; row moves are per D-036. The tool reads `confirmed` rows and `config/answers.md`; `proposed` rows are not reused until confirmed.
   5. Human review and never-submit (D-017, D-045) unchanged.
+- Amended by D-065: item 1 "No LLM call in code" no longer holds; code may call the LLM (`llm.py`). Item 3 writer is code (`_write_unknowns`), not only the agent.
+- Amended by D-071: `proposed` and `unanswered` are merged into one status `open`; confidence is in `note`. The fill uses only `high` answers from this job (item 4's "`proposed` rows are not reused" now covers medium and low).
 - Rationale: Wrong guesses are caught at mandatory human review and never reach submit. Confirmed-only reuse keeps unverified guesses from spreading. Deterministic code and free fuzzy matching keep the loop cheap.
 - Revisit when: A wrong proposal is submitted or nearly submitted, real submission is enabled (SUB-1), volume makes the manual loop slow (direct LLM API), or DO restores the no-guess rule.
 
@@ -184,6 +194,7 @@ Index first (one row per decision, all 64 IDs). Detail blocks below for the 39 n
   1. Basic info (name, contact, work authorization, EEO): answered from `config/answers.md` and `config/applicant.yaml`.
   2. Free response: the worker finds the matching `### Q:` header and tailors that answer to the job title and company. No header match: propose a fresh answer and log it. Tailored output is `proposed` in `data/unknowns.md`. Source file never overwritten.
   No separate `config/facts.md`. Legal, attestation and EEO questions are guessed like all others (proposed, human review). Submit eligibility of tailored responses is set by D-045 (D-055 folded there).
+- Amended by D-065: tailoring is done by a code-invoked LLM (`llm.py`). Code-generated answers are agent-generated for D-045 and never count as bank until promoted or confirmed.
 - Rationale: Two sources keep facts and prose separate; header lookup avoids sending the whole file per question.
 - Revisit when: A wrong proposal is submitted or nearly so, SUB-1 is built, the short-form file outgrows header lookup, or DO changes the policy.
 
@@ -265,13 +276,15 @@ Index first (one row per decision, all 64 IDs). Detail blocks below for the 39 n
 **Owner:** Decision Owner (default; coordinator defaults set while DO did not answer the open items; recorded by VAL-1 worker). Absorbs D-041: validator yes, scope all proposed rows, quality pass only (not a submit gate, D-045).
 - Context: Haiku-proposed answers can be wrong; DO asked for a stronger second model to validate guesses (D-041, folded here). The model and the resume PII question were left open. VAL-1 was blocked on both.
 - Decision:
-  - Model: `opencode/claude-sonnet-5-5`, set explicitly on the validator subagent call (subagents default to Haiku).
+  - Model: `opencode/claude-sonnet-5-5`, set explicitly on the validator subagent call (subagents default to Haiku). Model default amended by D-070 (validator now Haiku).
   - Input: question, options, answer, basis note, job title and company, and resume text. Resume text is the family `resume.md` with contact lines dropped (email, phone, URL or handle site). Street address and suite/apt lines are no longer dropped (D-050). No profile facts. Never send IDs, payment details or passwords.
   - Scope: all `proposed` rows for the job URL.
   - Result per row: `accept`, `revise` (validator's text replaces `answer`), or `flag` (row left for DO; blocks submit only through D-045 condition 2, since the validator is not a gate; D-064). Recorded in `note` as `validator=accept|revised|flag - reason`. Only the orchestrator writes `data/unknowns.md`.
   - Procedure: `docs/runbooks/validator.md` section 1. Submit-gate line superseded by D-045.
+  - Amended by D-065: the validator may be invoked by code (`llm.py`) with the same default model and sanitized input; a code-invoked reviewer writes the `accept`/`revise`/`flag` marks. The resume sanitizer moves into code (currently inline in `docs/runbooks/validator.md` section 1). Validator payload stays sanitized resume plus question rows only.
 - Rationale: Sonnet is the coordinator's stronger model without a new provider. Dropping contact lines resolves the resume PII concern; note-field recording avoids a schema change.
 - Revisit when: DO picks another model or input; a flagged or revised row is wrong; the sanitizer misses or over-drops lines; or a PDF text extractor is added.
+- Superseded in part by D-071 (2026-11-25): the validator (`validate` command, marks, `docs/runbooks/validator.md`) is dropped. The resume sanitizer stays in code (`sanitize.py`); its rules move to `docs/runbooks/answer-bank.md` section 2.
 
 ## D-045
 **Owner:** Decision Owner (absorbs D-040, D-055, D-057; supersedes D-040 condition 1 and the D-044 submit-gate line).
@@ -291,11 +304,14 @@ Index first (one row per decision, all 64 IDs). Detail blocks below for the 39 n
 - Tradeoffs: Many dropdown and basic fills block submit until their keys are exact (`answers.md` rows have no note field, so a fuzzy fill is cleared by a `substitution` mark on its `data/unknowns.md` row (i) or by a DO exact key (ii)). A wrong `substitution` mark would let generated text count as bank; the substitution call is a model judgement.
 - Revisit when: Submit is implemented and tested (SUB-1); a wrong answer is submitted or nearly so; cap or first-N approval changes; DO changes the bank-only rule or the substitution list; the cron run is considered for submit (PLAN open question); or the validator is needed as a gate again.
 - Amended by D-064: condition 3 mark also clears fuzzy fills under 4(i). Other conditions unchanged.
+- Superseded in part by D-071 (2026-11-25): conditions 1-4 and 9 are replaced by the answer-source rule in D-071; conditions 5-8 and 10 are unchanged.
+- Amended by D-065: condition 3 reviewer may be code-invoked and writes the `validator=substitution` or `validator=generated` mark. Code-generated answers (`proposed` rows, tailored responses, validator output) are agent-generated for this gate. Other conditions unchanged; submit remains unbuilt (SUB-1).
 
 ## D-046
 **Owner:** Decision Owner.
 - Context: DO wants to start runs manually, not on a schedule. `run` previously prefilled headless and closed the browser on exit. DO may be away for hours, so the tool must not wait. (Schedule added later: see amendment below.)
 - Amended by D-064: a daily 09:00 local launchd run (D-051, installed) is live. It is prefill-only, never submits, and writes its summary line to `data/runs.md`. Manual `run` remains allowed.
+- Amended by D-069: launchd dropped; no scheduled run. Manual `run` and `daily` remain allowed.
 - Decision:
   - `run` prefills in a headed Chrome window, exits immediately with no Enter wait, and leaves one tab per prefilled job open for later review.
   - Chrome launched detached (own process group) with a local-only remote-debugging port (127.0.0.1), driven via Playwright `connect_over_cdp`. The tool never closes it.
@@ -310,6 +326,8 @@ Index first (one row per decision, all 64 IDs). Detail blocks below for the 39 n
 **Owner:** Decision Owner (amendment 2026-11-09T20:50:33Z, Owner: Decision Owner).
 - Context: The loop leaves `proposed` and `unanswered` rows in `data/unknowns.md`. DO reviewed the 2026-11-09 queue (55 rows, 34 entries) in `artifacts/unknowns-review-data.md` and set per-entry decisions.
 - Amended by D-064: DO no longer edits `data/unknowns.md` or `config/answers.md` rows by hand. DO decisions reach the files only through the review page and the promotion worker (supersedes the hand-edit wording in D-027 item 4 and D-036).
+- Amended by D-071: the `proposed` and `unanswered` statuses are merged into `open`. The review page lists rows needing review (no answer, or medium/low confidence); Apply is unchanged.
+- Amended by D-065: review moves from Lavish to a persistent local review server (stdlib `http.server`, 127.0.0.1 only, per-run token, Origin and Host check on POST). On submit the handler writes the decisions file and promotes or moves rows in code (backup and count check kept); no agent in between. DO still never hand-edits unknowns or bank rows.
 - Decision:
   - Flow: `docs/runbooks/answer-bank.md` section 4. Coordinator builds one Lavish page; DO confirms, edits or skips; a promotion worker writes the files. DO never edits state files.
   - Bank facts and job-specific questions go to `config/answers.md` by key. Free response goes to `config/short_form_answers.md` with header = question.
@@ -448,7 +466,7 @@ Index first (one row per decision, all 64 IDs). Detail blocks below for the 39 n
 - Context: 2026-11-13 memory audit (`artifacts/memory-audit-state.md`) found conflicting live rules across AGENTS.md, PLAN.md, TASKS.md, DECISIONS.md and config docs, and a history file that claimed to be verbatim but was condensed. DO approved the resolutions below.
 - Decision:
   1. Archive: `artifacts/archive/decisions-history.md` is condensed, not verbatim; its header is corrected. Git HEAD holds the pre-restructure text. This file is canonical for live rules.
-  2. D-046 amended: a daily 09:00 local launchd run (D-051, installed) is live. It is prefill-only and never submits. Manual `run` remains allowed.
+  2. D-046 amended: a daily 09:00 local launchd run (D-051, installed) is live. It is prefill-only and never submits. Manual `run` remains allowed. (Amended by D-069: no scheduled run.)
   3. D-045 amended: the `validator=substitution` mark also clears a fuzzy `ok~bank` fill under condition 4(i). Other conditions unchanged.
   4. D-050 governs street address and ZIP. Any DO-only rule on them is superseded; agents may use and send them (D-054).
   5. D-047 amended: DO no longer edits `data/unknowns.md` or bank rows by hand; DO decisions go through the D-047 review page and promotion worker. Retires the hand-edit wording in D-027 item 4 and D-036.
@@ -459,3 +477,110 @@ Index first (one row per decision, all 64 IDs). Detail blocks below for the 39 n
   10. Clarifications, no behaviour change: a validator `flag` (D-044) leaves the row for DO and blocks submit only through D-045 condition 2 (validator is not a gate). Command set is `discover`, `search`, `inspect`, `open`, `run`, `refill`; the D-016 three-command scope is history.
 - Rationale: One live rule per topic, matching what the code and scheduler do; DO approval recorded in one place.
 - Revisit when: SUB-1 is built and tested; DO decides the cron submit question; DO changes the address, substitution or schedule policy; read-only Gmail consent is completed; or `docs/policy.md` drifts from this file.
+
+## D-065
+**Owner:** Decision Owner.
+- Context: Decision Owner pivot, 2026-11-23. The agent-in-the-loop design (in-session LLM does judgement; Coordinator and workers edit state; Lavish review; promotion worker) is replaced by code. D-027 item 1, D-028, D-044, D-045 condition 3 and D-047 are amended below.
+- Decision:
+  1. Deterministic code pipeline. An LLM is called from code only where judgement is needed. The agent is not in the loop for those steps.
+  2. LLM calls come from code by direct HTTP to OpenCode Zen (`https://opencode.ai/inference/anthropic/v1/messages` for Claude models; Bearer auth), stdlib `urllib`, new module `src/greenhouse_apply_assistant/llm.py`. API key is env var `OPENCODE_API_KEY` only; never in Git, logs or reports. Model per call stays configurable (validator default per D-044).
+  3. Code may write `data/unknowns.md` rows via `_write_unknowns` (`cli.py:264-304`): `proposed` rows from LLM output, validator marks (`accept`/`revise`/`flag`; `validator=substitution`/`generated`) and tailored free responses. Code-generated answers are agent-generated for D-045 and never count as bank until promoted or confirmed.
+  4. Promotion of DO decisions into `config/answers.md` and `config/short_form_answers.md`, and the matching `unknowns.md` row update, moves from a promotion worker to code, keeping backup and count check. This is per-decision promotion only. It does not amend D-036; row consolidation is out of scope (D-066).
+  5. Lavish is replaced by a persistent local review server (stdlib `http.server`, 127.0.0.1 only, per-run token, Origin and Host check on POST), kept running (e.g. launchd KeepAlive) so the page is waiting when DO returns. On submit the handler writes the decisions file and promotes or moves rows in code; no agent in between. Google Form or any hosted medium rejected: it would send answers and resume-derived text off-machine and needs a poller.
+  6. PII rules unchanged (D-019, D-050, D-054). The resume sanitizer (currently inline in `docs/runbooks/validator.md` section 1) moves into code. Validator payload stays sanitized resume plus question rows only.
+  7. Scheduled 09:00 run stays prefill-only (no LLM call) for now. Submit gate SUB-1 stays unbuilt; never-submit unchanged. Gmail via `one` unchanged (D-062, D-052).
+- Amended by D-066 (consolidation out of scope, D-036 untouched; review command name; promotion scope) and D-067 (Airflow orchestration; item 7 scheduling; superseded by D-068: Airflow dropped, see D-068).
+- Rationale: Removes the agent from routine judgement and state-writing steps. Answer data and resume-derived text stay on the machine. A persistent local page avoids a hosted medium and a poller.
+- Revisit when: The LLM module and review server are built and verified; or cost or API key handling becomes a problem.
+
+## D-066
+**Owner:** Decision Owner (amends D-065 items 4-5; D-036 untouched).
+- Context: Pivot (D-065) needs review and promotion code. Question whether row consolidation (D-036 row moves at milestones) belongs in the pivot. Decision Owner amendment, 2026-11-23.
+- Decision:
+  1. Consolidation is out of scope for now: no batch row movement under D-036 or `docs/runbooks/answer-bank.md` section 4 consolidate, and no artifact row consolidation. D-036 is untouched and stays in force as written.
+  2. Focus is workflow change outside consolidation: LLM proposals and validator marks (LLM-1, LLM-2), code promotion of per-decision review results (PROMO-1), review server (REV-1), Airflow (D-067; see D-068).
+  3. Review command: `greenhouse-assistant review-server`. Stdlib `http.server`, 127.0.0.1 only, per-run token, Origin and Host check on POST, persistent (D-065 item 5). Built by a code worker (REV-1).
+  4. On submit, code promotes the decided rows into `config/answers.md` and `config/short_form_answers.md` and updates the matching `data/unknowns.md` rows (`promote` logic, PROMO-1). Per decision only. Backup written outside the repo before any write; count check before and after; any mismatch aborts and reports. No agent in between.
+- Rationale: Per-decision promotion covers DO's review without batch moves; keeps the pivot narrow; a named command makes the review server scriptable for launchd and `daily` (Airflow dropped, see D-068).
+- Revisit when: Consolidation is requested or D-036 is reopened by a new decision; the count check fails in live use; or lost or duplicated rows appear.
+
+## D-067
+**Superseded by D-068 (2026-11-25).** Airflow was built on 2026-11-23 and is removed; the text below is history.
+
+**Owner:** Decision Owner (amends D-065 item 7 scheduling only; launchd job untouched).
+- Context: The daily flow now has several steps (prefill, LLM propose, LLM validate, build review page; then review decisions and code promotion). Decision Owner has Airflow experience. The live launchd 09:00 job (D-051, D-064) is prefill-only.
+- Decision:
+  1. Orchestration: Apache Airflow, local standalone. Installed only through an optional project extra in the project venv, not a core dependency. DAGs live under `dags/` in the repo.
+  2. DAG `greenhouse_daily`: prefill run, then LLM propose answers, then LLM validate, then build the review page. The persistent review server (D-065 item 5, D-066) takes decisions; on submit, code promotes rows. The review server is not a DAG task. The DAG ships paused.
+  3. Until DO verifies the DAG: the scheduled run stays prefill-only with no LLM call (LLM steps gated off by default). The launchd job `com.greenhouse-assistant.run` (D-051) stays untouched: do not edit, unload or remove it until DO verifies the DAG and says so.
+  4. Submit stays unbuilt (SUB-1). The DAG never submits (D-017, D-045).
+- Rationale: Airflow gives task-level retries, run history and visibility for a multi-step daily flow; Decision Owner has the experience. Standalone and optional keeps the POC footprint small.
+- Tradeoffs: Airflow setup and maintenance cost on a POC; a second scheduler exists until the launchd job is retired.
+- Revisit when: Airflow setup or upkeep is too heavy for a POC. Fallback: launchd plus CLI commands (`run`, LLM steps, `review-server`). Also when DO verifies the DAG and decides whether to retire the launchd job.
+
+## D-068
+**Owner:** Decision Owner (supersedes D-067 in full; D-065 item 7 scheduling is unchanged).
+- Context: 2026-11-25. D-067 built Airflow standalone (`.venv-airflow`, `dags/greenhouse_daily.py`, `data/airflow/` metadata DB). The daily flow is linear and single-user. Airflow adds a second daemon, a DB, a separate venv and a UI, and gives no step the CLI cannot run. Decision Owner approved removal.
+- Decision:
+  1. Airflow dropped: `dags/`, `scripts/airflow_standalone.sh`, `docs/runbooks/airflow.md`, the `airflow` optional extra, `.venv-airflow/` and `data/airflow/` removed. No Airflow references remain outside this decision history.
+  2. Interface: `greenhouse-assistant daily [--family data_engineer]`. It runs `run` (prefill, same args as the launchd job); then `propose` and `validate` only when `OPENCODE_API_KEY` is set in the environment (else skipped with a printed note; the key is never printed); then `refill` only when the review window from `run` is still open. One status line per step; the first failed step stops the chain with non-zero exit. Prints the review URL and a note if the review server is not reachable. Never submits.
+  3. Scheduler stays launchd: `com.greenhouse-assistant.run` (D-051) is untouched by this decision. The DO points it at `daily` when ready (commands in `docs/flow.md` self-test step 10); then LLM steps run when the key is in that job's environment. Until then the job runs `run` only (no LLM call, D-064).
+  4. Review server stays a separate persistent process (`review-server`, D-066; launchd install in `docs/runbooks/answer-bank.md` section 4). `daily` checks it and does not start it.
+  5. Submit stays unbuilt (SUB-1); the `daily` chain has no submit path (D-017, D-045).
+- Rationale: A linear single-user pipeline does not need a second scheduler, DB, venv or UI. One CLI entry point is simpler to run, read and debug; launchd already schedules the job.
+- Tradeoffs: No task-level retries, run history or UI. `daily` stops at the first failure and the operator reruns it; `data/runs.md` and `data/unknowns.md` remain the record.
+- Revisit when: workflows multiply (more than one daily pipeline or scheduled job); retries or history beyond `data/runs.md` are needed; or the DO wants a UI.
+
+## D-069
+**Owner:** Decision Owner (amends D-046, D-051, D-064 item 2, D-065 item 5, D-066, D-068 items 3-4).
+- Context: 2026-11-25. The launchd job `com.greenhouse-assistant.run` (D-051, installed 2026-11-10) reports not loaded. The review server KeepAlive install (D-065 item 5, D-068 item 4, `docs/runbooks/answer-bank.md` 4a) is also dropped. Decision Owner drops launchd entirely.
+- Decision:
+  1. launchd is dropped; the project uses no scheduler (no launchd, cron or other). `docs/launchd/` and all plist references are removed from the repo.
+  2. `greenhouse-assistant daily` and `review` (or `review-server`) are run by hand. No run starts without a human command.
+  3. Amendments: D-046 and D-064 item 2 (a scheduled daily run is no longer live; manual `run` and `daily` remain allowed); D-051 (archived; installed job removed, see item 4); D-065 item 5 and D-066 (no KeepAlive; review server started by hand); D-068 items 3-4 (scheduler is none; review server started by hand).
+  4. The installed job `com.greenhouse-assistant.run` and its plist in `~/Library/LaunchAgents/` are outside the repo. Decision Owner removes them (commands in the 2026-11-25 worker report); the tool never loads, unloads or installs launchd jobs.
+  5. Submit stays unbuilt (SUB-1); never-submit unchanged (D-017, D-045). With no scheduled run, the cron-submit open question in `PLAN.md` is closed: no scheduled run exists.
+- Rationale: A manual single-user POC needs no scheduler; an unattended run and a KeepAlive server were not reviewed in practice and add an install step the tool does not need.
+- Tradeoffs: No unattended daily prefill; the operator starts `daily` and keeps `review` open.
+- Revisit when: Decision Owner asks for scheduling again (new decision required; no installer is in the tool).
+
+## D-070
+**Owner:** Decision Owner (amends D-044 model default).
+- Context: 2026-11-25. D-044 set the validator to `opencode/claude-sonnet-5-5`. Decision Owner wants the validator (quality pass, not a gate) on a cheaper model; propose stays on Sonnet.
+- Decision:
+  1. Validator default model: `claude-haiku-5-5`. Propose default: `claude-sonnet-5-5` (unchanged).
+  2. Both are set in tracked `config/guardrails.yaml` under `models:` (`propose`, `validate`). Code defaults in `DEFAULT_GUARDRAILS["models"]` (`cli.py`) apply when a key is unset, blank or unknown.
+  3. Per run, `--model ID` on `propose` and `validate` overrides the configured model for that run only. `llm-check` keeps its own default and accepts `--model`. `selftest` and `daily` use the configured models.
+  4. Docs naming the model (`docs/runbooks/validator.md`, `docs/runbooks/answer-bank.md`, `docs/policy.md`) point to `config/guardrails.yaml`.
+  5. Reviewer marks for D-055 substitution and D-045 tailored-row classification (`validator=substitution|generated`) are made by the validator model, so they change with it. Revisit if Haiku misjudges them.
+- Rationale: The validator is a quality pass with sanitized input; a smaller model is enough and cheaper. Keeping propose on Sonnet preserves answer quality. Config plus `--model` avoids code edits to change models.
+- Tradeoffs: Haiku may miss errors Sonnet would catch; the validator is not a submit gate (D-045), so a miss does not submit anything.
+- Revisit when: Haiku validator marks are wrong in live use (flag or revise misses); Decision Owner picks another model.
+- Superseded in part by D-071 (2026-11-25): the validator is dropped; the propose default (Sonnet) is unchanged.
+
+## D-071
+**Owner:** Decision Owner (supersedes in part D-045 answer-source conditions 1-4 and 9; drops the validator of D-044 and D-070; amends D-027 and D-047 status wording).
+- Context: 2026-11-25. D-045 made submit depend on validator marks (`validator=substitution`, fuzzy-fill clearing) and bank-only answers, so almost no job could pass. The validator (D-044, D-070) added a model call and marks but has no gate role. The queue statuses `proposed` and `unanswered` needed a state machine that DO does not want.
+- Decision:
+  1. Answer source for the submit gate. Every filled answer must come from (a) the answer bank (`config/answers.md`, exact key, alias or fuzzy key, including `ok~bank`; no marks needed), or (b) an LLM answer from `propose` with confidence `high`. A `medium` or `low` answer, or an unanswered question, blocks submit until DO confirms or edits it into the bank (promotion, `source=you`). Fresh free responses stay `low` (D-028), so they need DO.
+  2. Validator dropped: the `validate` command and `validate.py`, the `daily` validate step, the `selftest` validate check, the `models.validate` config key and `docs/runbooks/validator.md` are removed. D-044 and D-070 are superseded in part. Validator marks (`validator=` text in `note`, D-045 conditions 3 and 4(i)) are no longer written; existing text is ignored.
+  3. Statuses merged: one queue status `open`. Confidence (`high|med|low`) is the first word of `note`. An `open` row with a high-confidence answer is filled into the form and kept in `data/unknowns.md` as an audit record; it needs no review. An `open` row with no answer, or with a medium or low answer, needs DO review (review page; Apply moves it to the bank or drops it). No queue concept or state machine: `data/unknowns.md` is the per-question review list. Legacy `unanswered` and `proposed` rows read as `open` and are rewritten as `open` on the next write; legacy `confirmed` rows stay readable.
+  4. Unchanged D-045 conditions: required-empty 0 and no required control missing (5); fit and denylist (6); cap 5 per run, first 3 submits need DO approval (7); report and record generated and used answers (8); never-submit until SUB-1 is built and tested (10).
+  5. Submit remains unbuilt. Never-submit (AGENTS.md, D-017, D-045 cond. 10) stays in force until SUB-1 is built and tested. D-071 only redefines the future gate; it grants no submit now.
+- Rationale: LLM high-confidence answers were already filled and bank answers were already trusted. Keeping review for medium, low and blank answers puts DO's time where a mistake is likely, and removes a model step and a state machine.
+- Tradeoffs and risk: LLM self-reported confidence can be wrong, so a wrong `high` answer can pass the gate without a human decision on that row. A fuzzy bank key can also pick a wrong bank answer; that now counts as bank without a mark. DO still checks the filled form before any submit click (SUB-1 approval for the first 3 submits).
+- Revisit when: a wrong high-confidence or fuzzy-bank answer is found on a submitted job; SUB-1 is built and tested (re-check this gate against D-045 conditions 5-8 and 10); or DO changes the confidence threshold or wants a second check.
+
+## D-072
+**Owner:** Decision Owner (amends D-061 optional-identity clause and alias use; supersedes the 2026-12-01 always-skip instruction; amends D-047 covered-drop for EEO rows).
+- Context: 2026-12-01 DO feedback (`artifacts/do-feedback-2026-12-01.md` item B) made every EEO self-ID question always skipped: no fill, no queue row, not counted. That instruction was given in feedback and was never recorded as a decision; this entry records it as superseded. Effect: required EEO fields that offer a decline option were left blank, which DO rejected.
+- Decision:
+  1. EEO self-ID set (regex `_IDENTITY` in `answers.py`): gender (incl. gender identity), race/ethnicity (incl. racial/ethnic background), sexual orientation, pronouns, disability, veteran status, transgender.
+  2. Not required (`required` no in the API or page scan): skip. Blank, no queue row, no LLM proposal, not counted as required-empty or unanswered.
+  3. Required: fill the page's decline option (an option worded as a D-061 `_DECLINE` entry) with source bank, confidence high. Requires a bank layer that covers the key (exact, D-061 alias or fuzzy); the bank answer text itself is not used, so a race fact such as "Two or More Races" is not chosen for a required race question.
+  4. Required with no decline option on the page, or no bank row covering it: leave blank and write an `open` queue row (note `required EEO: ...`); it needs review and counts as required-empty. Never guessed.
+  5. `promote` covered-drop: blank optional EEO rows are removed. Blank required EEO rows are removed as covered only when a decline option and a bank row exist; otherwise they stay open.
+  6. D-061 decline aliases are restored in `_ALIASES` (removed by the 2026-12-01 change). The bank decline rows in `config/answers.md` are unchanged.
+- Rationale: the bank decline is the owner's standing answer; applying it only where the form requires an answer keeps optional questions untouched and makes required gaps visible instead of silent.
+- Tradeoffs and risk: a required race or veteran question is answered "decline" even where the applicant might self-identify; the bank race fact is not used for required questions. A required EEO question with no bank row (e.g. Hispanic/Latino) becomes an open row rather than a fill. Required status comes from the API and page scan, which can differ by employer; disability and veteran were `required: no` on several ITD and BOX rows and `yes` on TWI veteran rows.
+- Revisit when: a required EEO page where the decline is wrong; DO wants bank values used for required race or veteran questions; the page scan shows `required` is unreliable for EEO sections.

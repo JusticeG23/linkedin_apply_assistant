@@ -4,6 +4,7 @@
 the fit evaluator to a search result. Neither submits anything.
 """
 
+import re
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -48,6 +49,8 @@ class FilterResult:
     read: int = 0
     # Why reading stopped: exhausted, max_read, or max_prefill (GRD-3).
     stopped: str = "exhausted"
+    # Per read posting that did not match: (job, reason codes). For `run` output only.
+    rejections: Tuple[Tuple[GreenhouseJob, Tuple[str, ...]], ...] = ()
 
 
 def _positive_job_id(value: Any) -> Optional[int]:
@@ -199,11 +202,13 @@ def _judge(
         return None, FitResult(False, ("detail_unavailable",))
     payload = dict(detailed.payload)
     payload["company_name"] = search.company
-    # Search rows carry the listed locations; keep them beside the board's
-    # primary location so location.include sees both (e.g. "Remote, US" + "Mountain View, CA").
+    # Search rows carry LinkedIn's listed locations (the search's own location, not the employer's).
+    # Use them only to supplement a remote-like or missing board location (e.g. "Remote, US" +
+    # "Mountain View, CA"). A concrete board city (e.g. "Houston, TX") is authoritative: a listed
+    # Bay Area city must not make it pass (DO 2026-12-01, botauto 5491569008).
     listed = _location_name(candidate.payload)
     primary = _location_name(payload)
-    if listed and listed != primary:
+    if listed and listed != primary and (not primary or re.search(r"\bremote\b", primary, re.I)):
         payload["location"] = {"name": "; ".join(part for part in (primary, listed) if part)}
     candidate = GreenhouseJob(
         board_token=search.board_token,
@@ -276,6 +281,7 @@ def filter_board(
     rejected = 0
     read = 0
     stopped = "exhausted"
+    rejections: List[Tuple[GreenhouseJob, Tuple[str, ...]]] = []
     for candidate in search.candidates:
         if max_matches is not None and len(matches) >= max_matches:
             stopped = "max_prefill"
@@ -297,6 +303,7 @@ def filter_board(
             matches.append((job, _fit_label(result)))
             continue
         reason_counts.update(reasons)
+        rejections.append((candidate, reasons))
         rejected += 1
 
     return FilterResult(
@@ -305,4 +312,5 @@ def filter_board(
         rejection_reason_counts=dict(sorted(reason_counts.items())),
         read=read,
         stopped=stopped,
+        rejections=tuple(rejections),
     )

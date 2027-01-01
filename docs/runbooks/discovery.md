@@ -46,7 +46,7 @@ Caps and their defaults: `config/guardrails.yaml` (`max_read`, `max_prefill`, `m
 
 ## 5. Login (search)
 
-- Uses a persistent Chrome profile at `~/.config/greenhouse-assistant/chrome-profile` (outside repo; never DO's normal profile). If the window shows sign-in, DO logs in there; the tool waits up to 10 minutes, then continues.
+- Uses a persistent Chrome profile at `~/.config/greenhouse-assistant/chrome-profile` (outside repo; never DO's normal profile). If the window shows sign-in, DO logs in there; the tool waits up to 10 minutes, then closes the window and stops with `login not completed` (it does not continue without results). Status lines on stderr show `waiting for sign-in` / `results page found` / `closing`.
 - The tool never reads or stores the password or email code. No CAPTCHA or bot-block circumvention; stop and report (D-031).
 - `search` never applies, saves or submits. Fallback when login fails: `discover` (seed board, public API).
 - `run` with login needed: no wait; prints `login needed`, exit 2, row note `login needed`.

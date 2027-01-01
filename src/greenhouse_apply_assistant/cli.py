@@ -1,10 +1,13 @@
-"""Three-command Greenhouse assistant: inspect, discover, open.
+"""Greenhouse assistant: discover, search, inspect, open, run, refill, plus the LLM pipeline.
 
-Nothing here submits an application. ``open`` prefills a fixed profile
-whitelist and a resume in a headed browser, then leaves submission to the human.
+Nothing here submits an application. ``open`` prefills a fixed profile whitelist and a
+resume in a headed browser, then leaves submission to the human. The LLM commands
+(``llm-check``, ``propose``) and the queue commands (``promote``, ``review-server``) are
+code steps; the agent is not in the loop (D-065).
 """
 
 import argparse
+import fcntl
 import io
 import json
 import os
@@ -14,15 +17,19 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
+import urllib.error
 import urllib.request
-from contextlib import redirect_stderr, redirect_stdout
+import webbrowser
+from collections import Counter
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import datetime, timezone
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import yaml
 
@@ -31,10 +38,13 @@ from .answers import (
     Planned,
     Question,
     bank_key,
+    normalize_key,
     city_state_zip,
     closest_option,
     custom_questions,
+    decline_option,
     employment_history_option,
+    is_identity,
     load_bank,
     load_short_form,
     page_question,
@@ -45,6 +55,16 @@ from .client import InvalidJobUrlError, JobUrl, fetch_greenhouse_job, parse_job_
 from .denylist import denied_by, load_denylist
 from .discovery import filter_board, search_board
 from .fill import fill_answers, fill_profile, scan_form, upload_resume
+from . import llm
+from .promote import PromoteError, promote
+from .propose import propose as run_propose
+from . import store
+from .review import DEFAULT_PORT, ReviewServer, serve as serve_review
+from .sanitize import load_resume
+from .store import (
+    OPEN, confidence, files as store_files, find_bank_key, needs_review, read_rows, row_id, unescape,
+    unknowns_lock, write_rows,
+)
 from .search import (
     LOGIN_WAIT_SECONDS,
     REQUEST_GAP_SECONDS,
@@ -71,6 +91,9 @@ ANSWERS_PATH = PROJECT_ROOT / "config" / "answers.md"
 # Free-response answers for textarea/text questions (matched by ``### Q:`` header).
 SHORT_FORM_PATH = PROJECT_ROOT / "config" / "short_form_answers.md"
 UNKNOWNS_PATH = PROJECT_ROOT / "data" / "unknowns.md"
+# Simple run lock: one write-producing command at a time (flock, released on exit or crash).
+RUN_LOCK_PATH = PROJECT_ROOT / "data" / ".run.lock"
+_RUN_LOCKED_COMMANDS = {"run", "refill", "daily", "open", "propose"}
 # Window left open by the latest `run` (port, profile dir, pid, job tabs); overwritten each run.
 WINDOW_STATE_PATH = PROJECT_ROOT / "data" / "review-window.json"
 # Local log of prefilled jobs; the owner edits status to "submitted" by hand.
@@ -88,7 +111,12 @@ _RUNS_HEAD = (
 #   max_read: postings given a fit evaluation per run (search, discover --filter)
 #   max_prefill: matches kept per run; also max URLs per `open` call
 #   max_pages: search result pages read by `search` (~12 jobs each; 3 s apart)
-DEFAULT_GUARDRAILS = {"max_read": 50, "max_prefill": 5, "max_pages": 8}
+#   max_llm_calls: LLM calls per propose run (D-065); cost cap
+#   models: model per LLM step (D-070); --model on propose overrides one run
+DEFAULT_GUARDRAILS: Dict[str, Any] = {
+    "max_read": 50, "max_prefill": 5, "max_pages": 8, "max_llm_calls": 30,
+    "models": {"propose": "claude-sonnet-5-5"},
+}
 # Pause between jobs when `open` gets several URLs (rate-limit guard).
 _OPEN_GAP_SECONDS = 10
 # `search` keywords when neither --query nor --family is given.
@@ -115,7 +143,7 @@ def _project_config_path(filename: str) -> Path:
 
 def _guardrails() -> Dict[str, int]:
     """Per-run caps from config/guardrails.yaml; code defaults fill missing keys."""
-    caps = dict(DEFAULT_GUARDRAILS)
+    caps = {key: value for key, value in DEFAULT_GUARDRAILS.items() if key != "models"}
     path = _project_config_path("guardrails.yaml")
     if not path.is_file():
         return caps
@@ -128,6 +156,24 @@ def _guardrails() -> Dict[str, int]:
             raise ValueError(f"guardrails {key} must be a positive integer in {path.name}")
         caps[key] = value
     return caps
+
+
+def _models() -> Dict[str, str]:
+    """Model per LLM step (propose) from config/guardrails.yaml `models:` (D-070).
+
+    Unset, blank or unknown keys fall back to DEFAULT_GUARDRAILS["models"].
+    """
+    models = dict(DEFAULT_GUARDRAILS["models"])
+    path = _project_config_path("guardrails.yaml")
+    if not path.is_file():
+        return models
+    loaded = _load_yaml_mapping(path, "guardrails").get("models")
+    if isinstance(loaded, Mapping):
+        for step in models:
+            value = loaded.get(step)
+            if isinstance(value, str) and value.strip():
+                models[step] = value.strip()
+    return models
 
 
 def _caps(args: argparse.Namespace) -> Dict[str, int]:
@@ -254,9 +300,6 @@ def _inspect(url: str) -> Dict[str, Any]:
     }
 
 
-_UNKNOWNS_HEAD = [
-    "status", "job", "id", "key", "label", "type", "required", "options", "answer", "source", "note",
-]
 # Column indexes into an unknowns row (see _UNKNOWNS_HEAD).
 _U_STATUS, _U_JOB, _U_KEY, _U_ANSWER, _U_SOURCE, _U_NOTE = 0, 1, 3, 8, 9, 10
 
@@ -265,14 +308,19 @@ def _write_unknowns(job_url: str, unknown: Sequence[Tuple[Question, str]]) -> No
     """Merge one job's unanswered questions into data/unknowns.md, keyed by (job URL, key).
 
     Rows of other jobs are kept. This job's rows are replaced by the current run;
-    rows for keys no longer unanswered are dropped, unless they hold a status or
-    an answer (proposed/confirmed, AGT-3), which is kept.
+    rows for keys no longer unanswered are dropped, unless they hold an answer or a
+    non-open status (D-071), which is kept.
     """
+    with unknowns_lock(UNKNOWNS_PATH):
+        _merge_unknowns(job_url, unknown)
+
+
+def _merge_unknowns(job_url: str, unknown: Sequence[Tuple[Question, str]]) -> None:
     job = _cell(job_url)
     fresh: Dict[str, list] = {}
     for question, note in unknown:
         fresh[_cell(question.key)] = [
-            "unanswered",
+            OPEN,
             job,
             _cell(question.control),
             _cell(question.key),
@@ -298,41 +346,25 @@ def _write_unknowns(job_url: str, unknown: Sequence[Tuple[Question, str]]) -> No
         elif _kept(cells):
             out.append(cells)
     out += fresh.values()
-    lines = ["| " + " | ".join(_UNKNOWNS_HEAD) + " |", "|" + "---|" * len(_UNKNOWNS_HEAD)]
-    lines += ["| " + " | ".join(cells) + " |" for cells in out]
-    UNKNOWNS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    UNKNOWNS_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_rows(UNKNOWNS_PATH, out)
 
 
 def _unknowns_rows() -> list:
-    """Existing data rows (raw cells) in the current 11-column format.
-
-    Pre-AGT-3 files (10 columns, no ``answer``) are migrated in memory; other lines are dropped.
-    """
-    if not UNKNOWNS_PATH.is_file():
-        return []
-    rows = []
-    for line in UNKNOWNS_PATH.read_text(encoding="utf-8").splitlines():
-        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip())][1:-1]
-        if len(cells) == 10 and cells[1].startswith("https://"):
-            # Old order: ... options, note, source -> new: ... options, answer, source, note.
-            cells = cells[:8] + ["", cells[9], cells[8]]
-        if len(cells) == len(_UNKNOWNS_HEAD) and cells[1].startswith("https://"):
-            rows.append(cells)
-    return rows
+    """Existing queue rows (raw cells, 11 columns); see ``store.parse_rows`` for migration."""
+    return [cells for _, cells in read_rows(UNKNOWNS_PATH)]
 
 
 def _kept(cells: Sequence[str]) -> bool:
-    """A row that DO or a proposal has touched: non-unanswered status or any answer."""
-    return cells[_U_STATUS] != "unanswered" or bool(cells[_U_ANSWER])
+    """A row that holds an answer or a non-open status (legacy ``confirmed``; D-071)."""
+    return cells[_U_STATUS] != OPEN or bool(cells[_U_ANSWER])
 
 
 def _answer_layers(job_url: str) -> List[Dict[str, str]]:
     """Answer maps for inspect/open, highest priority first (D-027, D-028).
 
-    Order: ``config/answers.md`` bank, then ``confirmed`` rows of any job (same key),
-    then this job's ``proposed``/``confirmed`` rows. Rows with an empty answer are
-    ignored; ``proposed`` rows of other jobs are never used.
+    Order: ``config/answers.md`` bank, then legacy ``confirmed`` rows of any job (same key),
+    then this job's ``open`` rows whose confidence is ``high`` (D-071). Rows with an empty
+    answer are ignored; medium, low and other jobs' rows are never used.
     """
     job = _cell(job_url)
     this_job: Dict[str, str] = {}
@@ -344,7 +376,7 @@ def _answer_layers(job_url: str) -> List[Dict[str, str]]:
             continue
         if cells[_U_STATUS] == "confirmed":
             confirmed.setdefault(key, answer)
-        if cells[_U_JOB] == job and cells[_U_STATUS] in ("proposed", "confirmed"):
+        if cells[_U_JOB] == job and cells[_U_STATUS] == OPEN and confidence(cells) == "high":
             this_job.setdefault(key, answer)
     return [load_bank(ANSWERS_PATH), confirmed, this_job]
 
@@ -377,7 +409,19 @@ def _plan(
     unknown: List[Tuple[Question, str]] = []
     for question in questions:
         if not question.kind:
-            unknown.append((question, "unsupported type"))
+            if not is_identity(question.key, question.label) or question.required:
+                unknown.append((question, "unsupported type"))
+            continue
+        if is_identity(question.key, question.label):  # EEO self-ID (DO 2026-12-02): conditional
+            if not question.required:
+                continue  # optional: skip, no row, not counted
+            decline = decline_option(question.options)
+            covered = any(bank_key(question.key, layer) is not None for layer in layers)
+            if decline is not None and covered:  # required: decline option, bank source (D-061)
+                answered.append(Planned(question.control, question.key, question.kind, (decline,)))
+            else:  # required, no decline option (or no bank decline row): never guess; open row
+                note = "required EEO: no decline option" if decline is None else "required EEO: no bank decline row"
+                unknown.append((question, note))
             continue
         found: Optional[Planned] = None
         tried = False
@@ -489,6 +533,11 @@ def _table(jobs: Sequence[Any], fits: Optional[Sequence[str]] = None, label: str
             cells.append(_cell(fits[number - 1]))
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
+
+
+def _clip(text: str, width: int) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= width else text[: width - 1] + "…"
 
 
 def _location(payload: Mapping[str, Any]) -> str:
@@ -640,6 +689,7 @@ def _search(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
     matches: List[Tuple[Any, str]] = []
     rejected = 0
     reason_counts: Dict[str, int] = {}
+    rejections: List[Tuple[Any, Tuple[str, ...]]] = []
     read = 0
     stopped = "exhausted"
     for result in kept:
@@ -658,6 +708,7 @@ def _search(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
         rejected += found.rejected
         for code, count in found.rejection_reason_counts.items():
             reason_counts[code] = reason_counts.get(code, 0) + count
+        rejections += list(found.rejections)
     shown = matches[: caps["max_prefill"]]
     table = _search_table(shown)
     reasons = ", ".join(f"{code}={count}" for code, count in sorted(reason_counts.items()))
@@ -675,7 +726,8 @@ def _search(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
         out.write_text(text, encoding="utf-8")
     stats = {
         "query": query, "read": read, "matched": len(matches), "shown": shown,
-        "stopped": stopped, "tracked": already_tracked,
+        "stopped": stopped, "tracked": already_tracked, "rejections": rejections,
+        "reason_counts": reason_counts,
     }
     return text, stats
 
@@ -1029,6 +1081,8 @@ def _fill_form(page: Any, job_url: JobUrl, job: Any, profile: Mapping[str, Any],
 
 
 def _required_empty(page: Any) -> list:
+    # Required EEO fields count like any other: a required one with a decline filled is not empty;
+    # one with no decline option stays empty and counts (DO 2026-12-02). Optional ones never count.
     return [
         item for item in scan_form(page, [], with_options=False)
         if item["required"] and item["empty"]
@@ -1065,6 +1119,7 @@ def _refill(args: argparse.Namespace) -> int:
         print(f"window: attached port {port} (pid {state.get('pid')})")
         before = len(context.pages)
         status = 0
+        totals = {"before": 0, "after": 0, "tabs": 0}
         for tab in state.get("tabs", []):
             label = f"{tab.get('company')} | {tab.get('title')}"
             try:
@@ -1089,10 +1144,17 @@ def _refill(args: argparse.Namespace) -> int:
                 status = 2
                 continue
             print(f"job: {job_url.board_token} job {job_url.job_id} | {label}")
-            print(f"required-empty before: {len(_required_empty(page))}")
+            empty_before = len(_required_empty(page))
+            print(f"required-empty before: {empty_before}")
             if _fill_form(page, job_url, job, profile, resume_pdf) != 0:
                 status = 2
+            empty_after = len(_required_empty(page))
+            print(f"required-empty after: {empty_after}")
+            totals["before"] += empty_before
+            totals["after"] += empty_after
+            totals["tabs"] += 1
         print(f"tabs: {before} before, {len(context.pages)} after")
+        args.result = totals  # read by `daily` for its end summary
         # No browser.close(): leaving the `with` only disconnects; Chrome stays open.
         return status
 
@@ -1120,6 +1182,8 @@ def _run(args: argparse.Namespace) -> int:
     }
     code = 0
     refused = False
+    stats_rejections: List[Tuple[Any, Tuple[str, ...]]] = []
+    stats_reasons: Dict[str, int] = {}
     try:
         if resume is None:
             raise ValueError("give --family or --resume (the resume PDF open attaches)")
@@ -1130,6 +1194,8 @@ def _run(args: argparse.Namespace) -> int:
             max_read=args.max_read, login_wait=0.0,
         )
         _, stats = _search(search_args)
+        stats_rejections = stats["rejections"]
+        stats_reasons = dict(stats["reason_counts"])
         row.update(
             query=stats["query"], read=stats["read"], matched=stats["matched"],
             shown=len(stats["shown"]), stopped=stats["stopped"], tracked=stats["tracked"],
@@ -1171,6 +1237,13 @@ def _run(args: argparse.Namespace) -> int:
             row["notes"] = _where(exc)
             print(f"error: {_where(exc)}", file=sys.stderr)
 
+    args.result = row  # read by `daily` for its end summary
+    for job, codes in stats_rejections:
+        print(f"reject: {job.board_token}/{job.job_id} | {_clip(str(job.payload.get('title') or ''), 50)}"
+              f" | {_clip(_location(job.payload), 30)} | {','.join(codes)}")
+    if stats_reasons or row["tracked"]:
+        ranked = sorted(stats_reasons.items(), key=lambda item: (-item[1], item[0]))
+        print("rejected: " + ", ".join(f"{code} {n}" for code, n in ranked + [("tracked", row["tracked"])]))
     line = (
         f"{stamp} {row['query']}: read {row['read']}, matched {row['matched']}, "
         f"prefilled {row['prefilled']}, mismatches {row['mismatches']}, "
@@ -1187,8 +1260,7 @@ def _run(args: argparse.Namespace) -> int:
             RUNS_PATH.write_text(_RUNS_HEAD + "\n|" + "---|" * 11 + "\n", encoding="utf-8")
         with RUNS_PATH.open("a", encoding="utf-8") as runs:
             runs.write("| " + " | ".join(_cell(str(c)) for c in cells) + " |\n")
-    pending = sum(1 for cells in _unknowns_rows() if cells[_U_STATUS] in ("proposed", "unanswered"))
-    print(f"{line}; {pending} unknowns pending review")
+    print(f"{line}; {_pending_count()} unknowns need review")
     return code
 
 
@@ -1196,6 +1268,483 @@ def _positive_int(text: str) -> int:
     if not text.isdigit() or int(text) < 1:
         raise argparse.ArgumentTypeError("must be a positive integer")
     return int(text)
+
+
+def _llm_cap(args: argparse.Namespace) -> int:
+    """LLM calls allowed this run: --max-calls, else max_llm_calls in config/guardrails.yaml."""
+    return args.max_calls if args.max_calls is not None else _guardrails()["max_llm_calls"]
+
+
+def _family_resume(args: argparse.Namespace) -> str:
+    """Sanitized family resume.md (the only background the LLM sees)."""
+    return load_resume(_resume_root(args.resume_root) / args.family / "resume.md")
+
+
+def _llm_check(args: argparse.Namespace) -> int:
+    try:
+        llm.complete("Reply with the single word: ok", model=args.model, max_tokens=16, timeout=30)
+    except llm.LlmError as exc:
+        return _fail("llm", str(exc), "export OPENCODE_API_KEY=... in this shell, then rerun")
+    print(f"llm: ok ({llm.model_id(args.model)})")
+    return 0
+
+
+def _pending_count() -> int:
+    """Queue rows the Decision Owner must review (D-071)."""
+    return sum(1 for _, cells in read_rows(UNKNOWNS_PATH) if needs_review(cells))
+
+
+def _propose(args: argparse.Namespace) -> int:
+    model = args.model or _models()["propose"]
+    with unknowns_lock(UNKNOWNS_PATH):
+        counts = run_propose(
+            store_files(), _family_resume(args), model=model, max_calls=_llm_cap(args), job=args.job,
+        )
+    args.result = counts  # read by `daily` for its end summary
+    for line in counts.handled:
+        print(line)
+    print(
+        f"propose: answered {counts.proposed} (D-049 rule {counts.rule}, tailored {counts.tailored}, "
+        f"fresh {counts.fresh}); bank covers {counts.bank}; PII left blank {counts.pii}; "
+        f"not in options {counts.not_in_options}; "
+        f"no answer {counts.no_answer}; refused {counts.refused}; llm calls {counts.calls}, "
+        f"over budget {counts.budget_left}"
+    )
+    if counts.error:
+        return _fail("propose", counts.error, "fix the key or endpoint, then rerun; rows already written are kept")
+    return 0
+
+
+def _promote(args: argparse.Namespace) -> int:
+    data = json.loads(Path(args.decisions).expanduser().read_text(encoding="utf-8"))
+    items = data["items"] if isinstance(data, dict) else data
+    try:
+        result = promote(items, store_files())
+    except PromoteError as exc:
+        return _fail("promote", str(exc))
+    for entry in result["receipt"]:
+        print(f"{entry['id']}: {entry['outcome']}")
+    print("counts: " + ", ".join(f"{k} {v}" for k, v in result["counts"].items()))
+    print(f"backup: {result['backup'] or 'none (nothing to write)'}")
+    return 0
+
+
+def _review_server(args: argparse.Namespace) -> int:
+    return serve_review(store_files(), args.port)
+
+
+def _window_open() -> bool:
+    """True when `run` left a review window whose Chrome debugging port still answers."""
+    try:
+        port = json.loads(WINDOW_STATE_PATH.read_text(encoding="utf-8"))["port"]
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=5).close()
+        return True
+    except Exception:  # no state file, or window closed: refill is skipped, not an error
+        return False
+
+
+def _review_up(port: int = DEFAULT_PORT) -> bool:
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=3).close()
+        return True
+    except Exception:
+        return False
+
+
+def _review(args: argparse.Namespace) -> int:
+    """Start the review server (or reuse one already up) and open the page in the browser."""
+    url = f"http://127.0.0.1:{args.port}/"
+    if _review_up(args.port):
+        webbrowser.open(url)
+        print(f"review: already running; opened {url}")
+        return 0
+    return serve_review(store_files(), args.port, on_ready=webbrowser.open)
+
+
+def _queue_counts() -> Counter:
+    return Counter(cells[_U_STATUS] for _, cells in read_rows(UNKNOWNS_PATH))
+
+
+def _status(args: argparse.Namespace) -> int:
+    """One screen: queue, last runs, review server, key (yes/no), next action."""
+    counts = _queue_counts()
+    pending = _pending_count()
+    queue = ", ".join(f"{name} {n}" for name, n in sorted(counts.items())) or "empty"
+    runs = RUNS_PATH.read_text(encoding="utf-8").splitlines()[-3:] if RUNS_PATH.is_file() else []
+    key_set = bool(os.environ.get("OPENCODE_API_KEY", "").strip())
+    print(f"queue: {sum(counts.values())} rows ({queue}); need review {pending}")
+    print("last runs:" + ("" if runs else " none yet"))
+    for line in runs:
+        print(f"  {line}")
+    print(f"review server 127.0.0.1:{DEFAULT_PORT}: {'up' if _review_up() else 'down'}")
+    print(f"OPENCODE_API_KEY set: {'yes' if key_set else 'no'}")
+    if pending:
+        action = f"review {pending} rows: `greenhouse-assistant review`, then Apply"
+    elif not key_set:
+        action = "export OPENCODE_API_KEY in this shell so propose runs; or run `daily`"
+    else:
+        action = "queue clear; run `greenhouse-assistant daily` for the next pass"
+    print(f"next: {action}")
+    return 0
+
+
+def _daily_step(number: int, name: str, action: Any) -> Optional[int]:
+    """Run one daily step; None when it succeeded, else its exit code (chain stops)."""
+    print(f"[{number}/3] {name}: start")
+    try:
+        code = action()
+    except Exception as exc:
+        code = 2
+        print(f"error: {_describe(exc)}", file=sys.stderr)
+    if code:
+        print(f"[{number}/3] {name}: fail (exit {code}); later steps not run; fix the message above "
+              "and rerun `greenhouse-assistant daily`", file=sys.stderr)
+        return code
+    return None
+
+
+def _daily(args: argparse.Namespace) -> int:
+    """Daily chain: run (prefill) -> propose -> refill -> end summary and review URL.
+
+    Step 1 is `run` with the daily args. Step 2 is the LLM step: it runs only when
+    OPENCODE_API_KEY is set in this environment (else skipped with a note; the key is
+    never printed). Step 3 refills the window `run` left open, only if it is still open.
+    Stops at the first failed step with a non-zero exit. Never submits. The end summary
+    reuses the counters each step already reports (no log file).
+    """
+    family = args.family
+    profile = str(_project_config_path("applicant.yaml"))
+    run_ns = argparse.Namespace(
+        family=family, resume=None, resume_root=None, location="Mountain View, CA", pages=None,
+        limit=None, max_read=None, profile=profile,
+    )
+    llm_ns = argparse.Namespace(family=family, resume_root=None, job=None, model=None, max_calls=None)
+    refill_ns = argparse.Namespace(resume=None, profile=profile)
+    # (name, status, detail) per step for the end summary; a failed step stops the chain.
+    steps: List[Tuple[str, str, str]] = []
+    failed = _daily_step(1, "run", lambda: _run(run_ns))
+    row: Dict[str, Any] = getattr(run_ns, "result", {})
+    steps.append(("run", "failed" if failed else "ok",
+                  f"jobs prefilled {row.get('prefilled', 0)} of {row.get('shown', 0)} shown; "
+                  f"required-empty {row.get('required', 0)}; unanswered {row.get('unanswered', 0)}"))
+    if failed is None:
+        print("[1/3] run: ok")
+        if os.environ.get("OPENCODE_API_KEY", "").strip():
+            failed = _daily_step(2, "propose", lambda: _propose(llm_ns))
+            counts = getattr(llm_ns, "result", None)
+            conf = counts.confidence if counts else {"high": 0, "med": 0, "low": 0}
+            steps.append(("propose", "failed" if failed else "ok",
+                          f"answered {counts.proposed if counts else 0} (high {conf['high']}, "
+                          f"med {conf['med']}, low {conf['low']}); llm calls {counts.calls if counts else 0}"))
+            if failed is None:
+                print("[2/3] propose: ok")
+        else:
+            print("[2/3] propose: skipped (OPENCODE_API_KEY not set in this environment)")
+            steps.append(("propose", "skipped", "OPENCODE_API_KEY not set in this environment"))
+    if failed is None:
+        if _window_open():
+            failed = _daily_step(3, "refill", lambda: _refill(refill_ns))
+            rf = getattr(refill_ns, "result", {"before": 0, "after": 0, "tabs": 0})
+            if rf["tabs"]:
+                detail = f"required-empty {rf['before']} -> {rf['after']}" + (
+                    " (nothing changed)" if rf["after"] == rf["before"] else "")
+            else:
+                detail = "no open job tabs refilled"
+            steps.append(("refill", "failed" if failed else "ok", detail))
+            if failed is None:
+                print("[3/3] refill: ok")
+        else:
+            print("[3/3] refill: skipped (no open review window from run)")
+            steps.append(("refill", "skipped", "no open review window from run"))
+    done = {name for name, _, _ in steps}
+    for name in ("run", "propose", "refill"):
+        if name not in done:
+            steps.append((name, "not run", "an earlier step failed"))
+    pending = _pending_count()
+    print("daily summary (never submits):")
+    for name, status, detail in steps:
+        print(f"  {name}: {status} - {detail}")
+    print(f"  open rows needing review: {pending}")
+    if failed is not None:
+        action = "fix the failed step above, then rerun `greenhouse-assistant daily`"
+    elif pending:
+        action = f"review {pending} rows: `greenhouse-assistant review`, then Apply"
+    else:
+        action = "queue clear; nothing to review"
+    print(f"  next: {action}")
+    if _review_up():
+        print(f"  review: http://127.0.0.1:{DEFAULT_PORT}/ (up)")
+    else:
+        print(f"  review: http://127.0.0.1:{DEFAULT_PORT}/ NOT reachable; start it with "
+              "`greenhouse-assistant review-server` (keep it running)")
+    return failed or 0
+
+
+# --- selftest: product self-check on a temp root (never data/ or config/) -------------------
+
+SELFTEST_KEY = "selftest_sample_question"
+SELFTEST_JOB = "https://job-boards.greenhouse.io/selftest/jobs/1"
+SELFTEST_ANSWER = "selftest answer"
+SELFTEST_CONFLICT_KEY = "selftest_conflict_question"
+_SELFTEST_RESUME = "Data engineer: batch and streaming pipelines in Python and SQL. Selftest sample only.\n"
+
+
+@contextmanager
+def _redirect(root: Path) -> Iterator[None]:
+    """Point every path this module and store.py use at ``root`` for the block (selftest only)."""
+    targets = {
+        "PROJECT_ROOT": root,
+        "ANSWERS_PATH": root / "config" / "answers.md",
+        "SHORT_FORM_PATH": root / "config" / "short_form_answers.md",
+        "UNKNOWNS_PATH": root / "data" / "unknowns.md",
+        "RUN_LOCK_PATH": root / "data" / ".run.lock",
+        "WINDOW_STATE_PATH": root / "data" / "review-window.json",
+        "APPLICATIONS_PATH": root / "data" / "applications.md",
+        "RUNS_PATH": root / "data" / "runs.md",
+    }
+    saved = {name: globals()[name] for name in targets}
+    saved_store_root = store.PROJECT_ROOT
+    globals().update(targets)
+    store.PROJECT_ROOT = root
+    try:
+        yield
+    finally:
+        globals().update(saved)
+        store.PROJECT_ROOT = saved_store_root
+
+
+def _seed_selftest(root: Path) -> None:
+    """Sample bank, resume and one open queue row with no answer, all under the temp root."""
+    (root / "config").mkdir(parents=True)
+    (root / "config" / "answers.md").write_text("| key | answer | you |\n|---|---|---|\n", encoding="utf-8")
+    (root / "config" / "short_form_answers.md").write_text("# Short-form answers\n", encoding="utf-8")
+    (root / "resume" / "data_engineer").mkdir(parents=True)
+    (root / "resume" / "data_engineer" / "resume.md").write_text(_SELFTEST_RESUME, encoding="utf-8")
+    (root / "data").mkdir()
+    write_rows(UNKNOWNS_PATH, [[
+        OPEN, SELFTEST_JOB, "question_1", SELFTEST_KEY, "Selftest sample question?", "text",
+        "no", "", "", "api", "",
+    ]])
+
+
+def _quiet(action: Callable[..., int], *args: Any) -> Tuple[int, str]:
+    """Run a CLI step with output captured; returns (exit code, captured text)."""
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = action(*args)
+    return code, (err.getvalue() + out.getvalue()).strip()
+
+
+def _post(port: int, items: List[Dict[str, str]], token: str) -> Tuple[int, Dict[str, Any]]:
+    origin = f"http://127.0.0.1:{port}"
+    request = urllib.request.Request(
+        f"{origin}/decisions", data=json.dumps({"items": items}).encode("utf-8"), method="POST",
+        headers={"Content-Type": "application/json", "Origin": origin, "X-Review-Token": token},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=5) as reply:
+            return reply.status, json.loads(reply.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read().decode("utf-8") or "{}")
+
+
+def _selftest_checks(port: int, results: List[Tuple[str, str, str]], key_set: bool) -> None:
+    """Run each check in order; a failed check is recorded and the rest still run."""
+    state: Dict[str, Any] = {}
+    llm_ns = argparse.Namespace(family="data_engineer", resume_root=str(store.PROJECT_ROOT / "resume"),
+                                job=None, model=None, max_calls=None)
+
+    def step(action: Callable[..., int], step_args: argparse.Namespace) -> str:
+        code, text = _quiet(action, step_args)
+        lines = text.splitlines()
+        if code:
+            raise AssertionError(lines[0] if lines else f"exit {code}")  # first line: "<step>: fail - ..."
+        return lines[-1]
+
+    def page_lists_row() -> str:
+        page = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5).read().decode("utf-8")
+        rid = row_id(read_rows(UNKNOWNS_PATH)[0][0])
+        if rid not in page or SELFTEST_KEY not in page:
+            raise AssertionError(f"{rid} not on the page")
+        state["rid"] = rid
+        state["token"] = json.loads(re.search(r"const TOKEN = (\".*?\");", page).group(1))
+        return f"{rid} listed; token read from the page (not printed)"
+
+    def page_csp_allows_apply() -> str:
+        # The browser blocks the page's fetch('/decisions') unless CSP connect-src allows same origin.
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as reply:
+            csp = reply.headers.get("Content-Security-Policy", "")
+        directives = {d.split()[0]: d.split()[1:] for d in csp.split(";") if d.strip()}
+        allowed = directives.get("connect-src", directives.get("default-src", []))
+        if "'self'" not in allowed:
+            raise AssertionError("CSP connect-src lacks 'self'; the browser would refuse the Apply POST")
+        return "CSP connect-src allows same-origin Apply POST"
+
+    def bad_token_refused() -> str:
+        bad = [{"id": state["rid"], "key": SELFTEST_KEY, "decision": "change", "answer": SELFTEST_ANSWER}]
+        status, data = _post(port, bad, "wrong-token")
+        if status != 403 or data.get("ok"):
+            raise AssertionError(f"expected 403, got {status}")
+        if not any(cells[_U_STATUS] == OPEN for _, cells in read_rows(UNKNOWNS_PATH)):
+            raise AssertionError("queue changed by a refused request")
+        return "403; queue unchanged"
+
+    def apply_promotes() -> str:
+        items = [{"id": state["rid"], "key": SELFTEST_KEY, "decision": "change", "answer": SELFTEST_ANSWER}]
+        status, data = _post(port, items, state["token"])
+        if status != 200 or not data.get("ok") or data["counts"]["promoted"] != 1:
+            raise AssertionError(f"apply returned {status}: {data.get('error', data.get('counts'))}")
+        state["decisions"] = data["decisions"]
+        return f"promoted 1; saved {data['decisions']}"
+
+    def bank_written() -> str:
+        found = find_bank_key(store.files().answers.read_text(encoding="utf-8"), normalize_key(SELFTEST_KEY))
+        if found != SELFTEST_ANSWER:
+            raise AssertionError("bank row missing or different")
+        return "config/answers.md row present"
+
+    def queue_cleared() -> str:
+        if any(unescape(cells[_U_KEY]) == SELFTEST_KEY for _, cells in read_rows(UNKNOWNS_PATH)):
+            raise AssertionError("queue row still present")
+        return "queue row removed"
+
+    def backup_written() -> str:
+        backups = store.files().backups
+        if not any(p.name.endswith("-promote") and (p / "answers.md").is_file() for p in backups.iterdir()):
+            raise AssertionError("no promote backup folder")
+        return "backup folder written under data/backups/"
+
+    def re_promote_already() -> str:
+        decisions = store.files().review / state["decisions"]
+        code, text = _quiet(_promote, argparse.Namespace(decisions=str(decisions)))
+        if code or ": already" not in text:
+            raise AssertionError(text.splitlines()[-1] if text else f"exit {code}")
+        return "re-promote returns already"
+
+    def snapshot() -> Tuple[str, str, List[str]]:
+        files_now = store.files()
+        backups = sorted(p.name for p in files_now.backups.iterdir()) if files_now.backups.is_dir() else []
+        return files_now.answers.read_text(encoding="utf-8"), UNKNOWNS_PATH.read_text(encoding="utf-8"), backups
+
+    def conflict_seeded() -> str:
+        # Two open rows, same bank key, different answers (same question on two jobs).
+        rows = [
+            [OPEN, SELFTEST_JOB, "question_c1", SELFTEST_CONFLICT_KEY, "Selftest conflict question?", "text",
+             "no", "", "Alpha answer", "agent", "high - selftest"],
+            [OPEN, SELFTEST_JOB, "question_c2", SELFTEST_CONFLICT_KEY, "Selftest conflict question?", "text",
+             "no", "", "Beta answer", "agent", "high - selftest"],
+        ]
+        write_rows(UNKNOWNS_PATH, rows)
+        state["conflict_ids"] = [row_id(no) for no, _ in read_rows(UNKNOWNS_PATH)]
+        return f"two rows share one key ({', '.join(state['conflict_ids'])})"
+
+    def conflict_refused() -> str:
+        ids = state["conflict_ids"]
+        before = snapshot()
+        items = [{"id": rid, "key": SELFTEST_CONFLICT_KEY, "decision": "confirm", "answer": ""} for rid in ids]
+        status, data = _post(port, items, state["token"])
+        if status != 422 or data.get("ok") or sorted(data.get("ids", [])) != sorted(ids):
+            raise AssertionError(f"expected 422 naming both rows, got {status} {data.get('ids')}")
+        if snapshot() != before:
+            raise AssertionError("files changed by a refused batch")
+        return f"422 names {', '.join(ids)}; bank, queue and backups unchanged"
+
+    def conflict_resolved_applies() -> str:
+        # DO resolves in the same page state: one row skipped, the other kept.
+        ids = state["conflict_ids"]
+        items = [{"id": ids[0], "key": SELFTEST_CONFLICT_KEY, "decision": "confirm", "answer": ""},
+                 {"id": ids[1], "key": SELFTEST_CONFLICT_KEY, "decision": "skip", "answer": ""}]
+        status, data = _post(port, items, state["token"])
+        if status != 200 or not data.get("ok") or data["counts"]["promoted"] != 1:
+            raise AssertionError(f"resubmit returned {status}: {data.get('error', data.get('counts'))}")
+        found = find_bank_key(store.files().answers.read_text(encoding="utf-8"), normalize_key(SELFTEST_CONFLICT_KEY))
+        if found != "Alpha answer":
+            raise AssertionError("resolved answer not in the bank")
+        return "resubmit with one row skipped: 200, promoted 1, bank has the kept answer"
+
+    def eeo_conditional() -> str:
+        # DO 2026-12-02: EEO self-ID is conditional on `required`. In-memory only (no files, no server).
+        decline_opts = ("Male", "Female", "I don't wish to answer")
+        bank = [{"gender": "I don't wish to answer", "do you have a disability": "I don't wish to answer"}]
+
+        def question(key: str, required: bool, options: Tuple[str, ...]) -> Question:
+            return Question("q_eeo", key, key.capitalize(), "select", "multi_value_single_select", required, options)
+
+        gender_opt = question("gender", False, decline_opts)
+        gender_req = question("gender", True, decline_opts)
+        disability_req = question("do you have a disability", True, ("Yes", "No"))
+        planned, unknown = _plan([gender_opt], bank)
+        if planned or unknown:
+            raise AssertionError("optional EEO question was not skipped")
+        planned, unknown = _plan([gender_req], bank)
+        if [p.values for p in planned] != [("I don't wish to answer",)] or unknown:
+            raise AssertionError("required EEO question did not get the decline option")
+        planned, unknown = _plan([disability_req], bank)
+        if planned or [note for _, note in unknown] != ["required EEO: no decline option"]:
+            raise AssertionError("required EEO without a decline option did not stay unanswered")
+        open_row = ["open", "job", "q_eeo", "do you have a disability", "Do you have a disability?", "select",
+                    "yes", "Yes ; No", "", "api", "required EEO: no decline option"]
+        optional_row = open_row[:6] + ["no"] + open_row[7:]
+        if not store.needs_review(open_row) or store.needs_review(optional_row):
+            raise AssertionError("open row not created for required EEO, or optional EEO needs review")
+        return ("optional skipped; required gets decline; required with no decline -> open row "
+                "(needs review); optional never needs review")
+
+    checks = [
+        ("eeo conditional", False, eeo_conditional),
+        ("llm-check", True, lambda: step(_llm_check, argparse.Namespace(model=llm.DEFAULT_MODEL))),
+        ("propose", True, lambda: step(_propose, llm_ns)),
+        ("review page lists row", False, page_lists_row),
+        ("review page CSP allows Apply", False, page_csp_allows_apply),
+        ("bad token refused", False, bad_token_refused),
+        ("apply promotes", False, apply_promotes),
+        ("bank row written", False, bank_written),
+        ("queue row removed", False, queue_cleared),
+        ("backup written", False, backup_written),
+        ("re-promote already", False, re_promote_already),
+        ("conflict rows seeded", False, conflict_seeded),
+        ("conflict refused: 422, nothing written", False, conflict_refused),
+        ("conflict resolved resubmit applies", False, conflict_resolved_applies),
+    ]
+    for name, needs_key, action in checks:
+        if needs_key and not key_set:
+            results.append(("SKIP", name, "OPENCODE_API_KEY not set"))
+            continue
+        try:
+            results.append(("PASS", name, action()))
+        except Exception as exc:
+            results.append(("FAIL", name, _describe(exc)))
+
+
+def _selftest(args: argparse.Namespace) -> int:
+    """Product self-check on a temp root (seeded sample; data/ and config/ untouched).
+
+    Exit 1 on any FAIL. SKIP = LLM step without OPENCODE_API_KEY (never printed).
+    """
+    key_set = bool(os.environ.get("OPENCODE_API_KEY", "").strip())
+    results: List[Tuple[str, str, str]] = [
+        ("PASS" if key_set else "SKIP", "key present",
+         "OPENCODE_API_KEY set (value not shown)" if key_set else "OPENCODE_API_KEY not set; LLM checks skipped"),
+    ]
+    root = Path(tempfile.mkdtemp(prefix="gh-selftest-"))
+    try:
+        with _redirect(root), redirect_stderr(io.StringIO()):  # server request log is not printed
+            _seed_selftest(root)
+            server = ReviewServer(0, store_files())  # ephemeral port, 127.0.0.1 only
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                _selftest_checks(server.port, results, key_set)
+            finally:
+                server.shutdown()
+                server.server_close()
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    for status, name, detail in results:
+        print(f"{status:<4}  {name}: {detail[:160]}")
+    counts = Counter(status for status, _, _ in results)
+    print(f"selftest: {counts['PASS']} pass, {counts['FAIL']} fail, {counts['SKIP']} skip; "
+          f"{'FAIL' if counts['FAIL'] else 'PASS'}")
+    return 1 if counts["FAIL"] else 0
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -1375,11 +1924,88 @@ def _build_parser() -> argparse.ArgumentParser:
         "--profile", default=str(_project_config_path("applicant.yaml")),
         help="private applicant profile (defaults to config/applicant.yaml)",
     )
+
+    daily_parser = commands.add_parser(
+        "daily",
+        help="daily chain: run, propose (if key set), refill (if window open), review URL (never submits)",
+        description=(
+            "Runs `run` (prefill), then `propose` "
+            "only when OPENCODE_API_KEY is set (else skipped), then `refill` only when the window "
+            "from `run` is still open. Prints a status line per step, one line per propose answer, an end summary and the review URL. Stops at "
+            "the first failed step (exit 2). Opens live Greenhouse windows; never submits."
+        ),
+    )
+    daily_parser.add_argument(
+        "--family", default="data_engineer", metavar="NAME",
+        help="role-family dir for run and the LLM step (default: data_engineer)",
+    )
+
+    commands.add_parser(
+        "llm-check", help="one tiny LLM call; prints ok or the error (never the key)",
+    ).add_argument("--model", default=llm.DEFAULT_MODEL)
+
+    llm_parser = commands.add_parser(
+        "propose", help="LLM answers for open queue rows with no answer (confidence high|med|low)",
+    )
+    llm_parser.add_argument("--family", required=True, metavar="NAME",
+                            help="role-family dir; its resume.md is the only background")
+    llm_parser.add_argument("--resume-root", metavar="PATH",
+                            help=f"resume root (default: $RESUME_ROOT or {DEFAULT_RESUME_ROOT})")
+    llm_parser.add_argument("--job", metavar="URL", help="only rows for this job URL")
+    llm_parser.add_argument("--model", metavar="ID",
+                            help="model for this run (default: models.propose in config/guardrails.yaml)")
+    llm_parser.add_argument("--max-calls", type=_positive_int, metavar="N",
+                            help="LLM calls this run (default: max_llm_calls in guardrails.yaml)")
+
+    promote_parser = commands.add_parser(
+        "promote", help="write review decisions JSON to config and the queue (backup, count check)",
+    )
+    promote_parser.add_argument("decisions", metavar="DECISIONS.json")
+
+    server_parser = commands.add_parser(
+        "review-server", help="persistent local review page for the queue (127.0.0.1 only)",
+    )
+    server_parser.add_argument("--port", type=_positive_int, default=DEFAULT_PORT, metavar="N")
+    review_parser = commands.add_parser(
+        "review", help="start the review page and open it in the browser (127.0.0.1 only)",
+    )
+    review_parser.add_argument("--port", type=_positive_int, default=DEFAULT_PORT, metavar="N")
+    commands.add_parser(
+        "status", help="one screen: queue counts, last runs, review server, key set (yes/no), next step",
+    )
+    commands.add_parser(
+        "selftest", help="self-check on a temp copy: PASS/FAIL/SKIP per check; never touches data/ or config/",
+        description=(
+            "Builds a temp root with one sample row, then runs llm-check and propose "
+            "(skipped without OPENCODE_API_KEY), starts the review server on an ephemeral port, "
+            "applies a decision with the page token, and checks promotion, backup, re-promote and "
+            "a refused bad token. Exit 1 on any FAIL. Never submits."
+        ),
+    )
     return parser
+
+
+def _acquire_run_lock() -> Optional[Any]:
+    """Non-blocking exclusive flock on RUN_LOCK_PATH; the open handle holds it. None when held."""
+    RUN_LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    handle = RUN_LOCK_PATH.open("a")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    return handle
 
 
 def main(argv: Optional[list] = None) -> int:
     args = _build_parser().parse_args(argv)
+    # Held in a local for the whole dispatch (daily's inner steps run here, never re-acquire).
+    run_lock = None
+    if args.command in _RUN_LOCKED_COMMANDS:
+        run_lock = _acquire_run_lock()
+        if run_lock is None:
+            print("another run is active (data/.run.lock); exiting", file=sys.stderr)
+            return 3
     try:
         if args.command == "inspect":
             print(json.dumps(_inspect(args.url), ensure_ascii=False, sort_keys=True))
@@ -1391,6 +2017,22 @@ def main(argv: Optional[list] = None) -> int:
             return _run(args)
         elif args.command == "refill":
             return _refill(args)
+        elif args.command == "daily":
+            return _daily(args)
+        elif args.command == "llm-check":
+            return _llm_check(args)
+        elif args.command == "propose":
+            return _propose(args)
+        elif args.command == "promote":
+            return _promote(args)
+        elif args.command == "review-server":
+            return _review_server(args)
+        elif args.command == "review":
+            return _review(args)
+        elif args.command == "status":
+            return _status(args)
+        elif args.command == "selftest":
+            return _selftest(args)
         else:
             return _open(args)
         return 0

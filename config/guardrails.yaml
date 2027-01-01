@@ -4,7 +4,14 @@
 # max_prefill: matches kept per run (search, discover --filter); also the most
 #   URLs one `open` call accepts.
 # max_pages: search result pages read by `search` (about 12 jobs each; 3 s apart).
+# max_llm_calls: LLM calls per `propose` run (D-065); --max-calls overrides.
 # CLI flags --max-read, --limit, --pages override these for one run.
 max_read: 50
 max_prefill: 5
 max_pages: 8
+max_llm_calls: 30
+# models: model per LLM step (D-070). propose: answer proposals (Sonnet, D-044).
+#   Unset or blank falls back to the code default. --model on propose overrides one run.
+#   Model ids are API ids (`claude-...`; `opencode/` prefix also accepted).
+models:
+  propose: claude-haiku-5-5

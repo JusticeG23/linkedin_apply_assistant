@@ -54,13 +54,8 @@ _NO_FUZZY = ("address", "zip", "postal", "social security", "ssn", "passport", "
              "national id", "tax", "bank", "routing", "account", "card", "payment")
 # Live label key -> bank key, for wordings the fuzzy matcher misses (normalized keys).
 _ALIASES = {
-    "are you a veteran or active member of the united states armed forces": "veteran status",
-    "veteranstatus": "are you a protected veteran",
-    "i identify my ethnicity as": "race",
-    "i have a physical disability, or have a history/record of having a disability": "do you have a disability",
     "portfolio url (github, tableau, etc": "portfolio website",
     "privacy notice acknowledgement": "personal information policy",
-    "what is your preferred pronoun": "what are your personal pronouns",
     "linkedin url": "linkedin profile url",
     "do you need, or will you need in the future, any immigration-related support or sponsorship from earnin in order to begin or continue employment with earnin": "will you now or in the future require sponsorship for employment visa status",
     "california consumer privacy act (ccpa": "personal information policy",
@@ -74,7 +69,12 @@ _ALIASES = {
     "location (city": "your location",
     "where are you located": "your location",
     "where are you currently located": "your location",
-    # EEO wordings (itD demographic_questions); map to existing decline rows in config/answers.md.
+    # EEO wordings (D-061 decline aliases; itD demographic_questions) -> existing decline rows in config/answers.md.
+    "are you a veteran or active member of the united states armed forces": "veteran status",
+    "veteranstatus": "are you a protected veteran",
+    "i identify my ethnicity as": "race",
+    "i have a physical disability, or have a history/record of having a disability": "do you have a disability",
+    "what is your preferred pronoun": "what are your personal pronouns",
     "how would you describe your gender identity": "gender identity",
     "how would you describe your sexual orientation": "sexual orientation",
     "how would you describe your racial/ethnic background": "racial/ethnic background",
@@ -189,14 +189,27 @@ def bank_key(key: str, layer: Mapping[str, str], strict: bool = False) -> Option
     return ranked[0][1] if len(near) == 1 else None
 
 
+def bank_exact(key: str, layer: Mapping[str, str]) -> Optional[str]:
+    """Exact or alias bank key only (no fuzzy): the layer key that answers ``key``, else None."""
+    if layer.get(key):
+        return key
+    alias = _ALIASES.get(key)
+    return alias if alias and layer.get(alias) else None
+
+
 def load_bank(path: Path) -> Dict[str, str]:
     """Return key -> answer. Creates the file with only a header row when absent."""
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(HEADER, encoding="utf-8")
         return {}
+    return parse_bank(path.read_text(encoding="utf-8"))
+
+
+def parse_bank(text: str) -> Dict[str, str]:
+    """Key -> answer from config/answers.md text (see ``load_bank``)."""
     bank: Dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         line = line.strip()
         if not line.startswith("|"):
             continue
@@ -414,6 +427,27 @@ def employment_history_option(question: Question) -> Optional[str]:
         exact = [o for o in question.options if o.strip().casefold() == "yes"]
         hits = exact or [o for o in question.options if _YES_OPTION.search(o.strip().casefold())]
     return hits[0] if len(hits) == 1 else None
+
+
+# EEO / self-ID questions (DO 2026-12-02, amends DO 2026-12-01): conditional on `required`.
+# Not required -> skipped (blank, no queue row, not counted). Required -> the decline option
+# (D-061 aliases, bank source) when the page offers one; else left blank and an open row is made.
+_IDENTITY = re.compile(
+    r"pronoun|gender|sexual orientation|\brace\b|ethnic|disabilit|veteran|transgender", re.I
+)
+
+
+def is_identity(*texts: str) -> bool:
+    """True when any label/key is an EEO self-ID question (gender, race/ethnicity, etc.)."""
+    return any(_IDENTITY.search(text or "") for text in texts)
+
+
+def decline_option(options: Sequence[str]) -> Optional[str]:
+    """First option worded as a decline / no-answer choice (``_DECLINE``), else None."""
+    for option in options:
+        if normalize_key(option).replace("\u2019", "'") in _DECLINE:
+            return option
+    return None
 
 
 def is_education(key: str) -> bool:

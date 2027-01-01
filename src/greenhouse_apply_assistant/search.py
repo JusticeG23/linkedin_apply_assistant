@@ -10,9 +10,10 @@ saves, likes, or submits.
 
 import json
 import re
+import sys
 import time
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .client import GreenhouseJob
@@ -66,18 +67,47 @@ def _wait_for_login(page: Any, search_url: str, login_wait: float = LOGIN_WAIT_S
         "log in in the open window (up to 10 min); the agent does not enter credentials",
         flush=True,
     )
-    deadline = time.monotonic() + login_wait
+    start = time.monotonic()
+    deadline = start + login_wait
+    last_nav = float("-inf")
+    last_status = start
     while time.monotonic() < deadline:
         time.sleep(LOGIN_POLL_SECONDS)
-        if "my.greenhouse.io" in page.url and "sign_in" not in page.url:
+        now = time.monotonic()
+        # Re-open the search page at most once a minute, so a login/2FA page is not reloaded every poll.
+        if "my.greenhouse.io" in page.url and "sign_in" not in page.url and now - last_nav >= 60:
+            last_nav = now
             try:
                 page.goto(search_url, wait_until="domcontentloaded")
             except Exception:
                 continue
         version = _search_version(page)
         if version:
+            print("search window: signed in, results page found; reading results", file=sys.stderr, flush=True)
             return version
+        if now - last_status >= 60:
+            last_status = now
+            print(
+                f"search window: waiting for sign-in ({int(deadline - now)}s left); "
+                f"now at {_page_hint(page)}",
+                file=sys.stderr,
+                flush=True,
+            )
     raise SearchError("login not completed within 10 minutes")
+
+
+def _page_hint(page: Any) -> str:
+    """Path and Inertia component name only (no query string, no page data) for status lines."""
+    try:
+        path = urlsplit(page.url).path or "/"
+        component = None
+        if page.locator("[data-page]").count():
+            data = json.loads(page.get_attribute("[data-page]", "data-page") or "{}")
+            if isinstance(data, Mapping) and isinstance(data.get("component"), str):
+                component = data["component"]
+        return f"{path} (component {component or 'none'})"
+    except Exception:
+        return "unknown page"
 
 
 def family_key(name: str) -> str:
@@ -123,12 +153,21 @@ def fetch_search_posts(
     posts: List[Dict[str, Any]] = []
     seen = set()
     with sync_playwright() as playwright:
-        context = playwright.chromium.launch_persistent_context(
-            str(PROFILE_DIR),
-            channel="chrome",
-            headless=False,
-            viewport={"width": 1280, "height": 900},
-        )
+        try:
+            context = playwright.chromium.launch_persistent_context(
+                str(PROFILE_DIR),
+                channel="chrome",
+                headless=False,
+                viewport={"width": 1280, "height": 900},
+            )
+        except Exception as exc:
+            if "existing browser session" in str(exc):
+                # Usually an earlier `search` still running or stopped (Ctrl-Z) holds this profile.
+                raise SearchError(
+                    "search profile in use by another Chrome (an earlier search is still open or "
+                    "stopped; close its window or find it with ps and kill it)"
+                ) from None
+            raise
         try:
             page = context.pages[0] if context.pages else context.new_page()
             page.goto(search_url, wait_until="domcontentloaded")
@@ -163,6 +202,8 @@ def fetch_search_posts(
                 if not props.get("moreResultsAvailable"):
                     break
         finally:
+            # Always close the search window, on success, login timeout, or error.
+            print("search window: closing", file=sys.stderr, flush=True)
             context.close()
     return posts
 

@@ -19,38 +19,31 @@ Private, git-ignored: `config/applicant.yaml` (your profile; schema in
 `data/`. Local-only: `config/criteria.yaml`. Tracked config: `guardrails.yaml`,
 `context_rules.yaml`, `role_families.md`, `denylist.md`, `seeds.md`.
 
-## Commands
+## Flow and commands
 
-Run from the repo root as `.venv/bin/greenhouse-assistant <command>`.
+The end-to-end flow (discover, prefill, propose, review, promote, refill, hand submit) is in `docs/flow.md`, with the Decision Owner's self-test and daily commands at its end.
 
-```sh
-# List jobs on the same board as a seed URL (read-only)
-greenhouse-assistant discover 'https://boards.greenhouse.io/{board}/jobs/{id}' [--filter]
+Command reference, run from the repo root as `.venv/bin/greenhouse-assistant <command>`:
 
-# Show one job's application questions
-greenhouse-assistant inspect 'https://boards.greenhouse.io/{board}/jobs/{id}'
+- `discover SEED_URL [--filter]`, `search --family FAMILY`: find postings (read-only).
+- `inspect URL`: show one job's questions.
+- `run --family FAMILY`: search, fit, prefill matches in windows left open.
+- `daily [--family FAMILY]`: `run`, then `propose` only if `OPENCODE_API_KEY` is set, then `refill` only if the window is still open; prints the review URL. Stops at the first failed step. No scheduler (D-069): run by hand.
+- `open URL... --resume X [--headless]`: prefill given URLs by hand.
+- `refill`: fill answers saved since the run into the open windows.
+- `llm-check`, `propose`: LLM steps; need `OPENCODE_API_KEY` (D-065). Model: `models: propose:` in `config/guardrails.yaml` (D-070); `--model` overrides one run.
+- `review`: review page, opened in the browser (127.0.0.1:8765). `review-server [--port 8765]`: same server, headless (headless; keep the terminal open). `promote FILE`: code promotion by hand.
+- `status`: one screen (queue, last runs, review server, key yes/no, daily job, next step).
+- `selftest`: product self-check on a temp root (PASS/FAIL/SKIP per check; LLM checks skip without the key).
 
-# Open apply page(s) headed; prefill known fields and resume PDF; Enter closes
-greenhouse-assistant open 'https://boards.greenhouse.io/{board}/jobs/{id}' --resume data_platform
-```
-
-`--resume` takes a role family, a PDF name substring, or a `.pdf` path;
-`--resume list` shows the prepared PDFs. `open` takes one or more URLs, one tab
-each. Add `--headless` for an unattended run with no Enter wait.
-
-Also:
-- `search` (logged-in my.greenhouse.io search) and `run` (search, fit, prefill
-  matches in a window left open): `greenhouse-assistant run --family data_engineer` (the scheduled daily run uses the same family).
-- `refill`: fills answers saved after a run into the still-open review window.
-
-Review the open tabs and submit by hand. Nothing is submitted by the tool.
+The tool never submits.
 
 ## Documentation
 
+- `docs/flow.md`: end-to-end flow, `selftest` / `status` / `daily` / `review`.
 - `docs/runbooks/discovery.md`: discover, search, families, gates, caps, login.
 - `docs/runbooks/prefill.md`: run, open, refill, review windows, stop rules, agent loop.
-- `docs/runbooks/answer-bank.md`: answer sources, unknowns queue, propose rules, review and promote.
-- `docs/runbooks/validator.md`: validator quality pass, substitution marks, submit-gate pointer.
+- `docs/runbooks/answer-bank.md`: answer sources, open queue, propose rules, resume sanitizer, review and promote.
 - `config/guardrails.yaml`, `config/denylist.md`, `config/role_families.md`, `config/seeds.md`: data files, documented in the runbooks.
 - `AGENTS.md` (project rules), `PLAN.md`, `TASKS.md`, `DECISIONS.md` (decisions, D-xxx).
 
